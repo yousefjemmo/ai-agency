@@ -13,12 +13,12 @@ The agency never contacts businesses. Nothing moves forward without your approva
 | Phase | Contents | Status |
 |---|---|---|
 | 1 | Database, owner login, dashboard, CEO chat, business intake, project board, approval system, settings, Docker | **Done** |
-| 2 | Agent engine (Claude Code on your subscription), CEO, Team Leader, Researcher | Next |
-| 3 | Planner, Web Designer (PDF), Copywriter, Editor, pricing note | |
+| 2 | Agent engine (Claude Code on your subscription), CEO, Team Leader, Researcher, Team & Logs page | **Done** |
+| 3 | Planner, Web Designer (PDF), Copywriter, Editor, pricing note | Next |
 | 4 | Isometric virtual office driven by live agent events | |
 | 5 | Hardening: tests, backups, error recovery | |
 
-In Phase 1 the agents are shown as **offline**, because they don't exist yet. Messages and businesses you post now are saved, and the CEO will pick them up in Phase 2.
+Working now: you post a business, the CEO hands it to the Team Leader, the Team Leader assigns the Researcher, and the Researcher searches the web and writes a sourced report. The Team Leader then reviews it and the CEO reports back to you in the chat. The Planner, Web Designer, Copywriter and Editor start in Phase 3.
 
 ---
 
@@ -69,6 +69,25 @@ The first start takes a few minutes. When it's finished, open **<http://localhos
 
 The app is reachable only from your own computer, not from other devices on your network.
 
+### 7. Connect your Claude subscription (for the agents)
+The agents run on your own Claude Pro/Max subscription through Claude Code, so there's no extra AI cost. Connect it once:
+
+```powershell
+docker compose run --rm agents claude setup-token
+```
+
+1. It shows a link. Open it in your browser, log in to Claude and allow access.
+2. Copy the code shown in the browser back into PowerShell, if it asks for one.
+3. It then prints a long token starting with `sk-ant-oat…`. Copy it.
+4. Open `.env` in Notepad and paste it after `CLAUDE_CODE_OAUTH_TOKEN=`. Save the file.
+5. Restart: `docker compose up -d`.
+
+The sidebar should now show **"Engine running"**. Post a business in **CEO Chat** and watch **Team & Logs**.
+
+Keep `.env` private: the token lets anyone use your Claude subscription. It is valid for one year. To revoke it, go to claude.ai → Settings.
+
+**About usage limits:** the agents share your plan's normal usage limits with your own Claude chats. If a limit is reached, the agents show **"Waiting for capacity"** and continue on their own later. To save usage, set `AGENT_MODEL_OVERRIDE=sonnet` in `.env`.
+
 ### Everyday use
 
 | What | Command (run in the `ai-agency` folder) |
@@ -76,7 +95,7 @@ The app is reachable only from your own computer, not from other devices on your
 | Start | `docker compose up -d` |
 | Stop | `docker compose down` |
 | Update to the newest version | `git pull` then `docker compose up -d --build` |
-| See what's happening | `docker compose logs -f web` |
+| See what the agents are doing | **Team & Logs** page, or `docker compose logs -f agents` |
 
 `docker compose down` keeps your data. It's stored in a Docker volume called `ai-agency_dbdata`. Never run `docker compose down -v`, because the `-v` deletes all of your data.
 
@@ -88,6 +107,16 @@ docker compose run --rm migrate npx tsx scripts/seed-demo.ts
 This adds one project clearly marked **[DEMO]**. It is not real agent work.
 
 ---
+
+## How the agents work
+
+- Every agent is a separate Claude Code process. It is started for one task, with its own instructions (`src/agents/prompts.ts`) and its own model.
+- **Agents only act through tools.** Claude Code's file, shell and other built-in tools are switched off (`--tools`). Only the Researcher gets web search and web page reading.
+- Company actions go through a private tool server (`src/agents/mcp-server.ts`). It offers each agent only its own tools, listed in `src/agents/roster.ts`. A tool outside an agent's list is refused and logged as "blocked".
+- **Agents wake up when there's work:** an unread message, or a task assigned by the Team Leader.
+- **Every run and every tool call is recorded.** It appears on the Team & Logs page, and Phase 4's virtual office will animate from exactly these records.
+- **Problems:** a failed task is retried up to 3 times, then escalated up the hierarchy (Researcher → Team Leader → CEO → you). A usage limit pauses the agent instead of failing.
+- **Safety cap:** at most 20 runs per agent per hour by default (`AGENT_MAX_RUNS_PER_HOUR`). This stops agents from endlessly messaging each other.
 
 ## How the rules are enforced
 
@@ -107,3 +136,5 @@ This adds one project clearly marked **[DEMO]**. It is not real agent work.
   npm run dev
   ```
 - Tests: `TEST_DATABASE_ADMIN_URL=postgres://user@localhost:5432/postgres npm test`. Each run creates a temporary database and deletes it afterwards.
+- The engine tests use `tests/fake-claude.ts`, a scripted stand-in for the `claude` command. It talks to the real tool server and database without using AI, so the full chain is tested without spending subscription usage.
+- Run the engine locally: `DATABASE_URL=... npm run engine` (needs Claude Code installed and logged in).

@@ -2,20 +2,24 @@ import { requireOwner } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { logoutAction } from "../actions";
 import { NavLink } from "@/components/NavLink";
+import { engineStatus } from "@/lib/engine-status";
 
 export const dynamic = "force-dynamic";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   await requireOwner();
   const sql = db();
-  const [counts] = await sql`
-    SELECT (SELECT count(*) FROM approval_requests WHERE status = 'pending')::int AS approvals,
-           (SELECT count(*) FROM agents WHERE status <> 'offline')::int AS online`;
+  const [[counts], engine] = await Promise.all([
+    sql`SELECT (SELECT count(*) FROM approval_requests WHERE status = 'pending')::int AS approvals,
+               (SELECT count(*) FROM agents WHERE status = 'working')::int AS working`,
+    engineStatus(sql),
+  ]);
 
   const nav = [
     { href: "/", label: "Dashboard" },
     { href: "/ceo", label: "CEO Chat" },
     { href: "/board", label: "Project Board" },
+    { href: "/team", label: "Team & Logs" },
     { href: "/approvals", label: "Approvals", badge: counts.approvals },
     { href: "/office", label: "Virtual Office" },
     { href: "/settings", label: "Settings" },
@@ -43,8 +47,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </nav>
         <div className="hidden px-5 py-4 text-xs text-muted md:absolute md:bottom-0 md:block md:w-60">
           <div className="mb-3 flex items-center gap-2">
-            <span className={`h-2 w-2 rounded-full ${counts.online > 0 ? "bg-emerald-500" : "bg-slate-300"}`} />
-            {counts.online > 0 ? `${counts.online} agents online` : "Agents offline (engine arrives in Phase 2)"}
+            <span className={`h-2 w-2 rounded-full ${engine.online ? "bg-emerald-500" : "bg-red-400"}`} />
+            {engine.online
+              ? counts.working > 0 ? `Engine running · ${counts.working} working` : "Engine running · team idle"
+              : "Agent engine not running"}
           </div>
           <form action={logoutAction}>
             <button className="text-muted underline-offset-2 hover:underline">Log out</button>

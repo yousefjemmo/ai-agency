@@ -2,7 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { actionGateBlocker, gateStates, GATE_LABELS, type ActionGate, type Gate } from "@/lib/approvals";
-import { ACTOR_NAMES, DELIVERABLE_LABELS, timeAgo, type ProjectStatus } from "@/lib/labels";
+import { ACTOR_NAMES, DELIVERABLE_LABELS, describeEvent, timeAgo, type ProjectStatus } from "@/lib/labels";
+import { AutoRefresh } from "@/components/AutoRefresh";
 import { formatEur } from "@/lib/pricing";
 import { authorizeGateAction, rejectBusinessAction, updateBusinessAction, updateDealAction } from "../../../actions";
 import { ApprovalCard, type PendingRequest } from "@/components/ApprovalCard";
@@ -34,7 +35,7 @@ export default async function ProjectPage({
     FROM projects p JOIN businesses b ON b.id = p.business_id WHERE p.id = ${id}`;
   if (!project) notFound();
 
-  const [deliverables, pending, decisions, tasks, states] = await Promise.all([
+  const [deliverables, pending, decisions, tasks, states, timeline] = await Promise.all([
     sql`SELECT * FROM deliverables WHERE project_id = ${id} ORDER BY kind, version DESC`,
     sql`SELECT r.id, r.project_id, ${project.title}::text AS project_title, r.gate, r.summary, r.created_at,
                d.version, d.content, d.file_path
@@ -42,8 +43,9 @@ export default async function ProjectPage({
         WHERE r.project_id = ${id} AND r.status = 'pending' ORDER BY r.created_at`,
     sql`SELECT * FROM approval_decisions WHERE project_id = ${id} ORDER BY id DESC`,
     sql`SELECT t.*, a.name AS agent_name FROM tasks t JOIN agents a ON a.id = t.agent_id
-        WHERE t.project_id = ${id} ORDER BY t.created_at DESC`,
+        WHERE t.project_id = ${id} AND t.kind <> 'inbox' ORDER BY t.created_at DESC`,
     gateStates(sql, id),
+    sql`SELECT * FROM events WHERE project_id = ${id} ORDER BY id DESC LIMIT 60`,
   ]);
   const latest = new Map<string, (typeof deliverables)[number]>();
   for (const d of deliverables) if (!latest.has(d.kind)) latest.set(d.kind, d);
@@ -52,6 +54,7 @@ export default async function ProjectPage({
 
   return (
     <>
+      <AutoRefresh seconds={8} />
       <div className="mb-2 text-sm"><Link href="/board" className="text-muted hover:underline">← Project board</Link></div>
       <PageHeader title={project.name} subtitle={[project.category, project.city].filter(Boolean).join(" · ")}>
         <StatusPill status={project.status as ProjectStatus} />
@@ -72,7 +75,7 @@ export default async function ProjectPage({
           <section className="card p-5">
             <h2 className="mb-3 font-semibold">Deliverables</h2>
             {latest.size === 0 ? (
-              <Empty>No deliverables yet. The team produces them once the agents are running (Phases 2–3).</Empty>
+              <Empty>No deliverables yet. They appear here as soon as the team submits them.</Empty>
             ) : (
               <div className="space-y-4">
                 {[...latest.values()].map((d) => (
@@ -155,13 +158,42 @@ export default async function ProjectPage({
           <section className="card p-5">
             <h2 className="mb-3 font-semibold">Assignments</h2>
             {tasks.length === 0 ? (
-              <Empty>No assignments yet. The Team Leader creates them from Phase 2.</Empty>
+              <Empty>No assignments yet. The Team Leader creates them after the CEO hands over the project.</Empty>
             ) : (
-              <ul className="space-y-2 text-sm">
+              <ul className="space-y-3 text-sm">
                 {tasks.map((t) => (
-                  <li key={t.id} className="flex justify-between gap-2">
-                    <span>{t.agent_name}: {t.kind}</span>
-                    <span className="text-muted">{t.status}</span>
+                  <li key={t.id} className="rounded-xl border border-line p-3">
+                    <div className="flex flex-wrap justify-between gap-2">
+                      <span className="font-medium">{t.agent_name}: {t.kind}{t.parent_task_id ? " (revision)" : ""}</span>
+                      <span className={`text-xs font-medium ${t.status === "failed" ? "text-red-700" : "text-muted"}`}>
+                        {t.status.replace("_", " ")}{t.attempts > 1 ? ` · attempt ${t.attempts}` : ""}
+                      </span>
+                    </div>
+                    {t.result_summary ? <div className="mt-1 text-xs text-slate-600">{t.result_summary}</div> : null}
+                    {t.error && t.status !== "completed" ? <div className="mt-1 text-xs text-red-700">{String(t.error).slice(0, 300)}</div> : null}
+                    {t.instructions ? (
+                      <details className="mt-1 text-xs text-muted">
+                        <summary className="cursor-pointer">Instructions from the Team Leader</summary>
+                        <p className="mt-1 whitespace-pre-wrap">{t.instructions}</p>
+                      </details>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="card p-5">
+            <h2 className="mb-3 font-semibold">Timeline</h2>
+            {timeline.length === 0 ? <Empty>No activity yet.</Empty> : (
+              <ul className="space-y-2 text-sm">
+                {timeline.map((e) => (
+                  <li key={e.id} className="flex justify-between gap-3">
+                    <span className="min-w-0 break-words">
+                      <span className="font-medium">{ACTOR_NAMES[e.actor] ?? e.actor}</span>{" "}
+                      <span className="text-slate-600">{describeEvent(e as never)}</span>
+                    </span>
+                    <span className="shrink-0 text-xs text-muted">{timeAgo(e.created_at)}</span>
                   </li>
                 ))}
               </ul>

@@ -9,6 +9,14 @@ RUN npm ci
 FROM deps AS tools
 COPY . .
 
+# ---- agents: the agent engine + Claude Code (headless) --------------------
+FROM tools AS agents
+ENV DISABLE_AUTOUPDATER=1 NODE_ENV=production
+RUN npm install -g @anthropic-ai/claude-code@2.1.334 \
+ && useradd --create-home --uid 1001 agency && chown -R agency /app
+USER agency
+CMD ["npx", "tsx", "scripts/engine.ts"]
+
 # ---- build ---------------------------------------------------------------
 FROM tools AS build
 ENV NEXT_TELEMETRY_DISABLED=1

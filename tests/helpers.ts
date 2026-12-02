@@ -14,6 +14,7 @@ export async function freshDb() {
   const sql = postgres(url, { max: 5, onnotice: () => {} });
   return {
     sql,
+    url,
     async drop() {
       await sql.end();
       const b = postgres(admin, { max: 1, onnotice: () => {} });

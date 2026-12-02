@@ -22,6 +22,7 @@ export const AGENT_STATUS_LABELS: Record<string, string> = {
   waiting_capacity: "Waiting for capacity",
   in_meeting: "In a meeting",
   error: "Error",
+  not_hired: "Starts in Phase 3",
 };
 
 export const DELIVERABLE_LABELS: Record<string, string> = {
@@ -54,7 +55,64 @@ export const EVENT_LABELS: Record<string, string> = {
   deal_updated: "updated the deal status",
   settings_updated: "updated settings",
   demo_seeded: "loaded demo data",
+  engine_started: "started the agent engine",
+  delegated: "handed the project to the Team Leader",
+  task_assigned: "assigned a task",
+  task_started: "started working",
+  task_completed: "finished a task",
+  task_failed: "could not complete a task",
+  task_retry: "will retry a task",
+  waiting_for_capacity: "is waiting for Claude usage capacity",
+  tool_denied: "tried a tool it is not allowed to use (blocked)",
+  progress: "noted progress",
+  message_sent: "sent a message",
+  deliverable_submitted: "submitted work",
+  work_accepted: "accepted the work",
+  revision_requested: "asked for a revision",
+  reported_to_ceo: "reported to the CEO",
 };
+
+const ACTIVITY_VERBS: Record<string, string> = {
+  searching: "searched the web",
+  reading: "read",
+  talking: "talked",
+  writing: "wrote",
+  working: "used a tool",
+};
+
+const TOOL_LABELS: Record<string, string> = {
+  WebSearch: "web search",
+  WebFetch: "web page",
+  get_project: "project data",
+  list_projects: "project list",
+  get_deliverable: "a deliverable",
+  list_project_tasks: "task list",
+  send_message: "message",
+  reply_to_owner: "reply to you",
+  delegate_to_team_leader: "assignment to the Team Leader",
+  assign_task: "task assignment",
+  review_work: "work review",
+  report_to_ceo: "report to the CEO",
+  submit_research_report: "research report",
+  log_progress: "progress note",
+};
+
+/** Human-readable text for an activity event. */
+export function describeEvent(e: { type: string; payload: Record<string, any> | null }): string {
+  const p = e.payload ?? {};
+  if (e.type === "tool_call") {
+    const what = TOOL_LABELS[p.tool] ?? p.tool;
+    const verb = ACTIVITY_VERBS[p.activity] ?? "used";
+    return `${verb}: ${what}${p.detail ? ` (${p.detail})` : ""}`;
+  }
+  if (e.type === "progress") return `noted: ${p.note}`;
+  if (e.type === "task_assigned") return `assigned a ${p.kind} task to ${ACTOR_NAMES[p.agent] ?? p.agent}`;
+  if (e.type === "task_started") return `started a${p.kind === "inbox" ? "n inbox" : ` ${p.kind}`} task${p.attempt > 1 ? ` (attempt ${p.attempt})` : ""}`;
+  if (e.type === "task_failed" || e.type === "task_retry") return `${EVENT_LABELS[e.type]}: ${p.reason ?? ""}`;
+  if (e.type === "message_sent" && p.to) return `sent a message to ${ACTOR_NAMES[p.to] ?? p.to}`;
+  if (e.type === "deliverable_submitted") return `submitted ${p.kind?.replace("_", " ")} v${p.version}`;
+  return EVENT_LABELS[e.type] ?? e.type.replaceAll("_", " ");
+}
 
 export function timeAgo(d: Date | string): string {
   const t = typeof d === "string" ? new Date(d) : d;

@@ -40,5 +40,19 @@ services:
     depends_on:
       migrate: { condition: service_completed_successfully }
 
+  agents:
+    build: { context: ., target: agents }
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://agency:${POSTGRES_PASSWORD:-agency}@db:5432/agency
+      # Your Claude subscription token, created with: docker compose run --rm agents claude setup-token
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      AGENT_MAX_PARALLEL: ${AGENT_MAX_PARALLEL:-1}
+      AGENT_MAX_RUNS_PER_HOUR: ${AGENT_MAX_RUNS_PER_HOUR:-20}
+      AGENT_MODEL_OVERRIDE: ${AGENT_MODEL_OVERRIDE:-}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    stop_grace_period: 2m
+
 volumes:
   dbdata:

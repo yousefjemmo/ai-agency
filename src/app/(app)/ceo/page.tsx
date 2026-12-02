@@ -4,20 +4,26 @@ import { postBusinessAction, sendToCeoAction } from "../../actions";
 import { Flash, type FlashParams } from "@/components/Flash";
 import { PageHeader } from "@/components/ui";
 import { BusinessFields } from "@/components/BusinessFields";
+import { AutoRefresh } from "@/components/AutoRefresh";
+import { agentsWithStatus } from "@/lib/engine-status";
+import { AGENT_STATUS_LABELS } from "@/lib/labels";
 
 export default async function CeoChatPage({ searchParams }: { searchParams: FlashParams }) {
   const { error, ok } = await searchParams;
   const sql = db();
-  const [messages, [ceo]] = await Promise.all([
+  const [messages, { agents }] = await Promise.all([
     sql`SELECT m.*, p.title AS project_title FROM messages m LEFT JOIN projects p ON p.id = m.project_id
         WHERE (m.sender = 'owner' AND m.recipient = 'ceo') OR (m.sender IN ('ceo', 'system') AND m.recipient = 'owner')
         ORDER BY m.id DESC LIMIT 100`,
-    sql`SELECT status FROM agents WHERE id = 'ceo'`,
+    agentsWithStatus(sql),
   ]);
-  const ordered = [...messages].reverse();
+  const ceo = agents.find((a) => a.id === "ceo")!;
+  // Newest first + flex-col-reverse keeps the chat scrolled to the latest message.
+  const ordered = messages;
 
   return (
     <>
+      <AutoRefresh />
       <PageHeader title="CEO Chat" subtitle="You talk only to the CEO. The CEO manages everyone else." />
       <Flash error={error} ok={ok} />
 
@@ -26,10 +32,12 @@ export default async function CeoChatPage({ searchParams }: { searchParams: Flas
           <div className="border-b border-line px-5 py-3 text-sm">
             <span className="font-medium">CEO</span>{" "}
             <span className="text-muted">
-              · {ceo.status === "offline" ? "offline: starts reading and answering in Phase 2" : ceo.status}
+              · {ceo.shown_status === "working" ? "is reading and answering…"
+                : ceo.shown_status === "offline" ? "offline: the agent engine is not running. Your messages are saved."
+                : AGENT_STATUS_LABELS[ceo.shown_status]}
             </span>
           </div>
-          <div className="flex max-h-[60vh] min-h-64 flex-col gap-3 overflow-y-auto p-5">
+          <div className="flex max-h-[70vh] min-h-64 flex-1 flex-col-reverse gap-3 overflow-y-auto p-5">
             {ordered.length === 0 ? (
               <p className="m-auto text-center text-sm text-muted">
                 No messages yet. Post a business with the form, or write to the CEO below.
@@ -51,7 +59,7 @@ export default async function CeoChatPage({ searchParams }: { searchParams: Flas
                       {m.body}
                     </div>
                     <div className={`mt-1 text-xs text-muted ${mine ? "text-right" : ""}`}>
-                      {m.kind === "system" ? "Decision log · " : ""}
+                      {m.sender === "system" ? "System · " : m.kind === "system" ? "Decision log · " : m.sender === "ceo" ? "CEO · " : ""}
                       {new Date(m.created_at).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}
                       {m.project_title ? (
                         <>
@@ -68,7 +76,7 @@ export default async function CeoChatPage({ searchParams }: { searchParams: Flas
           <form action={sendToCeoAction} className="flex gap-2 border-t border-line p-3">
             <label htmlFor="body" className="sr-only">Message to the CEO</label>
             <textarea id="body" name="body" rows={2} required maxLength={5000} className="input flex-1 resize-none"
-              placeholder="Write to the CEO… (saved now, answered once the CEO is online in Phase 2)" />
+              placeholder="Write to the CEO…" />
             <button className="btn-primary self-end">Send</button>
           </form>
         </section>
