@@ -65,9 +65,19 @@ export function buildArgs(o: Pick<RunOptions, "agentId" | "model" | "systemPromp
 }
 
 /** Environment for the child process: uses the owner's subscription token, never a stray API key. */
+/** Removes spaces, line breaks and quotes that easily sneak in when pasting the token into .env. */
+export function cleanToken(raw: string | undefined): string | undefined {
+  if (!raw) return raw;
+  return raw.replace(/\s+/g, "").replace(/^["']+|["']+$/g, "");
+}
+
 export function childEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
-  if (env.CLAUDE_CODE_OAUTH_TOKEN) delete env.ANTHROPIC_API_KEY;
+  const token = cleanToken(env.CLAUDE_CODE_OAUTH_TOKEN);
+  if (token) {
+    env.CLAUDE_CODE_OAUTH_TOKEN = token;
+    delete env.ANTHROPIC_API_KEY;
+  }
   return env;
 }
 

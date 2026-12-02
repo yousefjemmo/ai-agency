@@ -2,19 +2,58 @@
 import postgres from "postgres";
 import { execFileSync } from "node:child_process";
 import { Engine } from "../src/agents/engine";
-import { claudeBinary } from "../src/agents/claude-runner";
+import { spawn } from "node:child_process";
+import { childEnv, claudeBinary, cleanToken } from "../src/agents/claude-runner";
 import { buildProposalPdf } from "../src/agents/render";
 import { deleteStored, writeStored } from "../src/lib/files";
 
 type Check = { ok: boolean; detail: string };
 
+/** Checks the Claude sign-in for real with one tiny request (a few tokens of usage). */
+async function checkSignIn(): Promise<Check> {
+  if (process.env.CLAUDE_BIN) return { ok: true, detail: "Test mode" };
+  const token = cleanToken(process.env.CLAUDE_CODE_OAUTH_TOKEN);
+  if (!token && !process.env.ANTHROPIC_API_KEY) {
+    return { ok: false, detail: "CLAUDE_CODE_OAUTH_TOKEN is missing in .env (see README step 7)" };
+  }
+  if (token && !token.startsWith("sk-ant-oat")) {
+    return { ok: false, detail: "The token in .env does not look right (it should start with sk-ant-oat). Run claude setup-token again and paste the whole token." };
+  }
+  const out = await new Promise<string>((resolve) => {
+    const child = spawn(claudeBinary(),
+      ["-p", "Reply with the single word OK.", "--model", "haiku", "--tools", "", "--output-format", "json", "--no-session-persistence"],
+      { env: childEnv(), stdio: ["ignore", "pipe", "pipe"] });
+    let text = "";
+    child.stdout.on("data", (d) => { text += d; });
+    child.stderr.on("data", (d) => { text += d; });
+    const timer = setTimeout(() => { text += "\n__TIMEOUT__"; child.kill("SIGKILL"); }, 60_000);
+    child.on("close", () => { clearTimeout(timer); resolve(text); });
+    child.on("error", (e) => { clearTimeout(timer); resolve(String(e)); });
+  });
+  if (/401|invalid bearer|authenticat|invalid.*token|unauthori/i.test(out) && !/"is_error":\s*false/.test(out)) {
+    return {
+      ok: false,
+      detail: "Claude rejected the token (401). Create a new one with `claude setup-token`, paste the WHOLE token into .env on one line, then run `docker compose up -d`.",
+    };
+  }
+  if (/"is_error":\s*false/.test(out)) {
+    return { ok: true, detail: `Signed in: Claude answered a test message${token ? " (subscription token)" : " (API key)"}` };
+  }
+  if (/limit/i.test(out)) return { ok: true, detail: "Token accepted, but your Claude usage limit is reached right now" };
+  if (out.includes("__TIMEOUT__")) {
+    return {
+      ok: false,
+      detail: "Claude did not answer a test message within 60 seconds. Usually the token is wrong or incomplete: create a new one with `claude setup-token` and paste the WHOLE token into .env. Also check your internet connection.",
+    };
+  }
+  return { ok: false, detail: `Could not verify the sign-in: ${out.replace(/\s+/g, " ").slice(0, 200)}` };
+}
+
 /** Start-up self-checks, shown on the Settings page (System status). */
 async function selfChecks(claudeVersion: string): Promise<Record<string, Check>> {
   const checks: Record<string, Check> = {
     claude: { ok: true, detail: `Claude Code ${claudeVersion}` },
-    sign_in: process.env.CLAUDE_CODE_OAUTH_TOKEN || process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_BIN
-      ? { ok: true, detail: process.env.CLAUDE_CODE_OAUTH_TOKEN ? "Subscription token is set" : "API key or test mode" }
-      : { ok: false, detail: "CLAUDE_CODE_OAUTH_TOKEN is missing in .env (see README step 7)" },
+    sign_in: await checkSignIn(),
   };
   try {
     const rel = `projects/00000000-0000-0000-0000-000000000000/selfcheck.txt`;
