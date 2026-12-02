@@ -1,0 +1,6 @@
+Virtual office assets
+
+robot.glb  "RobotExpressive" by Tomás Laulhé (https://quaternius.com), CC0 1.0 (public domain).
+           Modifications by Don McCurdy. Source: three.js repository, examples/models/gltf/RobotExpressive.
+
+Furniture, rooms, plants and decorations are generated in code (src/components/office/).

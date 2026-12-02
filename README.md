@@ -15,8 +15,8 @@ The agency never contacts businesses. Nothing moves forward without your approva
 | 1 | Database, owner login, dashboard, CEO chat, business intake, project board, approval system, settings, Docker | **Done** |
 | 2 | Agent engine (Claude Code on your subscription), CEO, Team Leader, Researcher, Team & Logs page | **Done** |
 | 3 | Photo uploads, Planner, Web Designer (PDF), Copywriter, Editor, pricing note, presentation for approval | **Done** |
-| 4 | Isometric virtual office driven by live agent events | Next |
-| 5 | Hardening: tests, backups, error recovery | |
+| 4 | Isometric virtual office driven by live agent events | **Done** |
+| 5 | Hardening: backups, two-factor login, error recovery, Windows install check | Next |
 
 ### What happens when you post a business (optionally with photos)
 
@@ -118,6 +118,25 @@ docker compose run --rm migrate npx tsx scripts/seed-demo.ts
 This adds one project clearly marked **[DEMO]**. It is not real agent work.
 
 ---
+
+## Virtual Office
+
+The **Virtual Office** page shows your seven AI employees in an isometric office:
+- glass offices for the CEO and Team Leader
+- an open workspace
+- a meeting room and a presentation room
+- a lounge
+
+Pan, zoom and rotate with the mouse or by touch, and click anyone to see what they're doing.
+
+**Every movement comes from real records:**
+- **Sitting at the desk** with screens on: the agent is running right now. The bubble shows its actual last action, such as the web search it just ran or the design it's checking.
+- **Walking to a colleague:** it just handed over work or sent a message (task assignment, report, finished work).
+- **CEO in the presentation room:** it just presented finished work in your approval screen.
+- **Hourglass:** waiting for Claude usage capacity. **Warning sign:** a task failed.
+- **Faded, "Offline":** the agent engine isn't running.
+
+Character model: "RobotExpressive" by Tomás Laulhé, CC0 (public domain). Furniture and rooms are generated in code. See `public/office/CREDITS.txt`.
 
 ## Photos
 
