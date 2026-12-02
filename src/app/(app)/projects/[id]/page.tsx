@@ -1,0 +1,254 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { db } from "@/lib/db";
+import { actionGateBlocker, gateStates, GATE_LABELS, type ActionGate, type Gate } from "@/lib/approvals";
+import { ACTOR_NAMES, DELIVERABLE_LABELS, timeAgo, type ProjectStatus } from "@/lib/labels";
+import { formatEur } from "@/lib/pricing";
+import { authorizeGateAction, rejectBusinessAction, updateBusinessAction, updateDealAction } from "../../../actions";
+import { ApprovalCard, type PendingRequest } from "@/components/ApprovalCard";
+import { BusinessFields } from "@/components/BusinessFields";
+import { Flash } from "@/components/Flash";
+import { Empty, PageHeader, StatusPill } from "@/components/ui";
+
+const WEBSITE_STATUS: Record<string, string> = {
+  unverified: "Not checked yet",
+  none: "Confirmed: no website",
+  has_website: "Has a website",
+};
+
+export default async function ProjectPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ error?: string; ok?: string }>;
+}) {
+  const { id } = await params;
+  const { error, ok } = await searchParams;
+  if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
+  const sql = db();
+  const [project] = await sql`
+    SELECT p.*, b.id AS business_id, b.name, b.category, b.city, b.postal_code, b.address, b.maps_url, b.phone,
+           b.email, b.opening_hours, b.rating, b.review_count, b.website_status, b.website_url, b.owner_notes,
+           b.research_notes
+    FROM projects p JOIN businesses b ON b.id = p.business_id WHERE p.id = ${id}`;
+  if (!project) notFound();
+
+  const [deliverables, pending, decisions, tasks, states] = await Promise.all([
+    sql`SELECT * FROM deliverables WHERE project_id = ${id} ORDER BY kind, version DESC`,
+    sql`SELECT r.id, r.project_id, ${project.title}::text AS project_title, r.gate, r.summary, r.created_at,
+               d.version, d.content, d.file_path
+        FROM approval_requests r LEFT JOIN deliverables d ON d.id = r.deliverable_id
+        WHERE r.project_id = ${id} AND r.status = 'pending' ORDER BY r.created_at`,
+    sql`SELECT * FROM approval_decisions WHERE project_id = ${id} ORDER BY id DESC`,
+    sql`SELECT t.*, a.name AS agent_name FROM tasks t JOIN agents a ON a.id = t.agent_id
+        WHERE t.project_id = ${id} ORDER BY t.created_at DESC`,
+    gateStates(sql, id),
+  ]);
+  const latest = new Map<string, (typeof deliverables)[number]>();
+  for (const d of deliverables) if (!latest.has(d.kind)) latest.set(d.kind, d);
+  const rejected = project.status === "rejected";
+  const back = `/projects/${id}`;
+
+  return (
+    <>
+      <div className="mb-2 text-sm"><Link href="/board" className="text-muted hover:underline">← Project board</Link></div>
+      <PageHeader title={project.name} subtitle={[project.category, project.city].filter(Boolean).join(" · ")}>
+        <StatusPill status={project.status as ProjectStatus} />
+      </PageHeader>
+      <Flash error={error} ok={ok} />
+
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+        <div className="space-y-6 xl:col-span-2">
+          {pending.length > 0 ? (
+            <section className="space-y-4">
+              <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">Waiting for your decision</h2>
+              {pending.map((r) => (
+                <ApprovalCard key={r.id} r={r as unknown as PendingRequest} back={back} showProject={false} />
+              ))}
+            </section>
+          ) : null}
+
+          <section className="card p-5">
+            <h2 className="mb-3 font-semibold">Deliverables</h2>
+            {latest.size === 0 ? (
+              <Empty>No deliverables yet. The team produces them once the agents are running (Phases 2–3).</Empty>
+            ) : (
+              <div className="space-y-4">
+                {[...latest.values()].map((d) => (
+                  <div key={d.id} className="rounded-xl border border-line p-4">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm">
+                      <span className="font-medium">{DELIVERABLE_LABELS[d.kind] ?? d.kind}</span>
+                      <span className="text-xs text-muted">
+                        v{d.version} · by {ACTOR_NAMES[d.created_by] ?? d.created_by} · {timeAgo(d.created_at)}
+                      </span>
+                    </div>
+                    {d.content ? (
+                      <div className="max-h-64 overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{d.content}</div>
+                    ) : null}
+                    {d.file_path ? <div className="text-sm text-muted">File: {d.file_path}</div> : null}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="card p-5">
+            <h2 className="mb-3 font-semibold">Next steps (your authorization)</h2>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {(["build_website", "publish_website"] as ActionGate[]).map((g) => {
+                const blocker = actionGateBlocker(g, states);
+                const done = states[g].decision === "approved";
+                return (
+                  <form key={g} action={authorizeGateAction} className="rounded-xl border border-line p-4">
+                    <input type="hidden" name="projectId" value={id} />
+                    <input type="hidden" name="gate" value={g} />
+                    <div className="text-sm font-medium">{GATE_LABELS[g]}</div>
+                    <p className="mt-1 text-xs text-muted">
+                      {done
+                        ? `Authorized ${timeAgo(states[g].decidedAt!)}.`
+                        : blocker ?? "Ready. Nothing happens until you authorize it."}
+                    </p>
+                    {!done && !blocker ? (
+                      <>
+                        <label className="mt-3 flex items-start gap-2 text-xs">
+                          <input type="checkbox" name="confirm" value="yes" className="mt-0.5" />
+                          I authorize this step for {project.name}.
+                        </label>
+                        <input name="comment" className="input mt-2" placeholder="Optional note" />
+                        <button className="btn-primary mt-3 w-full">Authorize</button>
+                      </>
+                    ) : null}
+                  </form>
+                );
+              })}
+            </div>
+            <p className="mt-3 text-xs text-muted">
+              Building and publishing real websites is a later phase. Authorizing here only records your permission.
+            </p>
+          </section>
+
+          <section className="card p-5">
+            <h2 className="mb-3 font-semibold">Approval history</h2>
+            {decisions.length === 0 ? (
+              <Empty>No decisions yet.</Empty>
+            ) : (
+              <ul className="space-y-2 text-sm">
+                {decisions.map((d) => (
+                  <li key={d.id} className="flex flex-wrap justify-between gap-2 border-b border-line pb-2 last:border-0">
+                    <span>
+                      <span className="font-medium">{GATE_LABELS[d.gate as Gate]}</span>
+                      {d.deliverable_version ? <span className="text-muted"> v{d.deliverable_version}</span> : null}
+                      {": "}
+                      {d.decision.replace("_", " ")}
+                      {d.comment ? <span className="text-slate-600"> ({d.comment})</span> : null}
+                    </span>
+                    <span className="text-xs text-muted">
+                      {new Date(d.decided_at).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="card p-5">
+            <h2 className="mb-3 font-semibold">Assignments</h2>
+            {tasks.length === 0 ? (
+              <Empty>No assignments yet. The Team Leader creates them from Phase 2.</Empty>
+            ) : (
+              <ul className="space-y-2 text-sm">
+                {tasks.map((t) => (
+                  <li key={t.id} className="flex justify-between gap-2">
+                    <span>{t.agent_name}: {t.kind}</span>
+                    <span className="text-muted">{t.status}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+
+        <aside className="space-y-6">
+          <section className="card p-5 text-sm">
+            <h2 className="mb-3 font-semibold">Business</h2>
+            <dl className="space-y-2">
+              <Row k="Website" v={WEBSITE_STATUS[project.website_status]} />
+              <Row k="Address" v={[project.address, [project.postal_code, project.city].filter(Boolean).join(" ")].filter(Boolean).join(", ")} />
+              <Row k="Phone" v={project.phone} />
+              <Row k="Email" v={project.email} />
+              <Row k="Rating" v={project.rating ? `${project.rating} ★ (${project.review_count ?? 0} reviews)` : null} />
+              <Row k="Opening hours" v={project.opening_hours} />
+              {project.maps_url ? (
+                <div>
+                  <dt className="text-xs text-muted">Google Maps</dt>
+                  <dd><a className="text-brand hover:underline" href={project.maps_url} target="_blank" rel="noreferrer noopener">Open listing ↗</a></dd>
+                </div>
+              ) : null}
+              <Row k="Your notes" v={project.owner_notes} />
+            </dl>
+            <details className="mt-4">
+              <summary className="cursor-pointer text-sm font-medium text-brand">Edit details</summary>
+              <form action={updateBusinessAction} className="mt-3 space-y-3">
+                <input type="hidden" name="businessId" value={project.business_id} />
+                <input type="hidden" name="projectId" value={id} />
+                <BusinessFields
+                  v={{
+                    name: project.name, category: project.category, city: project.city, postalCode: project.postal_code,
+                    address: project.address, mapsUrl: project.maps_url, phone: project.phone, email: project.email,
+                    openingHours: project.opening_hours, rating: project.rating, reviewCount: project.review_count,
+                    ownerNotes: project.owner_notes,
+                  }}
+                />
+                <button className="btn-primary w-full">Save details</button>
+              </form>
+            </details>
+          </section>
+
+          <section className="card p-5 text-sm">
+            <h2 className="mb-3 font-semibold">Deal</h2>
+            <form action={updateDealAction} className="space-y-3">
+              <input type="hidden" name="projectId" value={id} />
+              <div>
+                <label className="label" htmlFor="dealStatus">Status</label>
+                <select id="dealStatus" name="dealStatus" defaultValue={project.deal_status} className="input">
+                  <option value="open">Open</option>
+                  <option value="won">Won: customer wants the website</option>
+                  <option value="lost">Lost</option>
+                </select>
+              </div>
+              <div>
+                <label className="label" htmlFor="agreedPrice">Agreed price (€)</label>
+                <input id="agreedPrice" name="agreedPrice" inputMode="decimal" className="input"
+                  defaultValue={project.agreed_price ?? ""} placeholder="e.g. 350" />
+              </div>
+              {project.agreed_price ? <p className="text-xs text-muted">Recorded: {formatEur(Number(project.agreed_price))}</p> : null}
+              <button className="btn-secondary w-full">Save deal</button>
+            </form>
+          </section>
+
+          {!rejected ? (
+            <section className="card p-5 text-sm">
+              <h2 className="mb-1 font-semibold">Reject this business</h2>
+              <p className="mb-3 text-xs text-muted">Stops all work and withdraws open approvals. The history is kept.</p>
+              <form action={rejectBusinessAction} className="space-y-2">
+                <input type="hidden" name="projectId" value={id} />
+                <input name="comment" className="input" placeholder="Reason (optional)" />
+                <button className="btn-danger w-full">Reject business</button>
+              </form>
+            </section>
+          ) : null}
+        </aside>
+      </div>
+    </>
+  );
+}
+
+function Row({ k, v }: { k: string; v: string | null | undefined }) {
+  return (
+    <div>
+      <dt className="text-xs text-muted">{k}</dt>
+      <dd className="whitespace-pre-wrap">{v || <span className="text-slate-400">n/a</span>}</dd>
+    </div>
+  );
+}

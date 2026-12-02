@@ -1,0 +1,44 @@
+# Start everything:   docker compose up -d --build
+# Stop everything:    docker compose down
+# Then open http://localhost:3000
+name: ai-agency
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: agency
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-agency}
+      POSTGRES_DB: agency
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agency -d agency"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    # Not published to your network. Only the other containers can reach it.
+
+  migrate:
+    build: { context: ., target: tools }
+    command: ["npx", "tsx", "scripts/migrate.ts"]
+    environment:
+      DATABASE_URL: postgres://agency:${POSTGRES_PASSWORD:-agency}@db:5432/agency
+    depends_on:
+      db: { condition: service_healthy }
+    restart: "no"
+
+  web:
+    build: { context: ., target: web }
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://agency:${POSTGRES_PASSWORD:-agency}@db:5432/agency
+    ports:
+      # 127.0.0.1 = reachable only from this computer, not from other devices on your Wi-Fi.
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+volumes:
+  dbdata:
