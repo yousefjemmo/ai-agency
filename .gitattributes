@@ -1,0 +1,7 @@
+# Keep Linux line endings for everything, so scripts still run inside Docker
+# when the repository is checked out on Windows.
+* text=auto eol=lf
+*.glb binary
+*.png binary
+*.jpg binary
+*.pdf binary

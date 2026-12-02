@@ -2,8 +2,10 @@ import Link from "next/link";
 import { db } from "@/lib/db";
 import { PROJECT_STATUSES, STATUS_LABELS, timeAgo, type ProjectStatus } from "@/lib/labels";
 import { PageHeader } from "@/components/ui";
+import { Flash, type FlashParams } from "@/components/Flash";
 
-export default async function BoardPage() {
+export default async function BoardPage({ searchParams }: { searchParams: FlashParams }) {
+  const { error, ok } = await searchParams;
   const sql = db();
   const projects = await sql`
     SELECT p.id, p.title, p.status, p.updated_at, p.deal_status, b.category,
@@ -17,6 +19,7 @@ export default async function BoardPage() {
   return (
     <>
       <PageHeader title="Project Board" subtitle="Each card is one business. Columns are the real project status." />
+      <Flash error={error} ok={ok} />
       <div className="-mx-4 overflow-x-auto px-4 pb-4 md:-mx-8 md:px-8">
         <div className="flex gap-4" style={{ minWidth: `${PROJECT_STATUSES.length * 236}px` }}>
           {PROJECT_STATUSES.map((s) => {

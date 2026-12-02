@@ -6,7 +6,8 @@ import { ACTOR_NAMES, DELIVERABLE_LABELS, describeEvent, timeAgo, type ProjectSt
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { formatEur } from "@/lib/pricing";
 import {
-  authorizeGateAction, deletePhotoAction, rejectBusinessAction, updateBusinessAction, updateDealAction, uploadPhotosAction,
+  authorizeGateAction, deletePhotoAction, eraseBusinessAction, rejectBusinessAction, retryTaskAction, updateBusinessAction,
+  updateDealAction, uploadPhotosAction,
 } from "../../../actions";
 import { DeliverableView, fileUrl } from "@/components/DeliverableView";
 import { ApprovalCard, type PendingRequest } from "@/components/ApprovalCard";
@@ -176,6 +177,13 @@ export default async function ProjectPage({
                     </div>
                     {t.result_summary ? <div className="mt-1 text-xs text-slate-600">{t.result_summary}</div> : null}
                     {t.error && t.status !== "completed" ? <div className="mt-1 text-xs text-red-700">{String(t.error).slice(0, 300)}</div> : null}
+                    {t.status === "failed" ? (
+                      <form action={retryTaskAction} className="mt-2">
+                        <input type="hidden" name="taskId" value={t.id} />
+                        <input type="hidden" name="back" value={back} />
+                        <button className="btn-secondary text-xs">Try again</button>
+                      </form>
+                    ) : null}
                     {t.instructions ? (
                       <details className="mt-1 text-xs text-muted">
                         <summary className="cursor-pointer">Instructions from the Team Leader</summary>
@@ -302,6 +310,19 @@ export default async function ProjectPage({
               </form>
             </section>
           ) : null}
+          <section className="card border-red-100 p-5 text-sm">
+            <h2 className="mb-1 font-semibold text-red-800">Delete all data</h2>
+            <p className="mb-3 text-xs text-muted">
+              Permanently erases this business: details, photos, PDFs, texts, messages and logs about it (e.g. if the
+              business asks you to delete its data). This cannot be undone.
+            </p>
+            <form action={eraseBusinessAction} className="space-y-2">
+              <input type="hidden" name="projectId" value={id} />
+              <label className="label" htmlFor="confirmName">Type the business name to confirm: <b>{project.name}</b></label>
+              <input id="confirmName" name="confirmName" className="input" autoComplete="off" required />
+              <button className="btn-danger w-full">Delete everything</button>
+            </form>
+          </section>
         </aside>
       </div>
     </>

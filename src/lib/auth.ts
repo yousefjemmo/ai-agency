@@ -34,10 +34,11 @@ export async function ownerExists(sql: Sql = db()) {
   return r.n > 0;
 }
 
-export async function createSession(sql: Sql = db()) {
+/** Starts a session. With `pending`, the authenticator code is still required (10 minutes to enter it). */
+export async function createSession(sql: Sql = db(), pending = false) {
   const token = randomBytes(32).toString("base64url");
-  const expires = new Date(Date.now() + SESSION_DAYS * 86400_000);
-  await sql`INSERT INTO sessions (token_hash, expires_at) VALUES (${sha256(token)}, ${expires})`;
+  const expires = new Date(Date.now() + (pending ? 10 * 60_000 : SESSION_DAYS * 86400_000));
+  await sql`INSERT INTO sessions (token_hash, expires_at, mfa_pending) VALUES (${sha256(token)}, ${expires}, ${pending})`;
   await sql`DELETE FROM sessions WHERE expires_at < now()`;
   const jar = await cookies();
   jar.set(SESSION_COOKIE, token, {
@@ -52,8 +53,30 @@ export async function createSession(sql: Sql = db()) {
 export async function isLoggedIn(sql: Sql = db()): Promise<boolean> {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!token) return false;
-  const rows = await sql`SELECT 1 FROM sessions WHERE token_hash = ${sha256(token)} AND expires_at > now()`;
+  const rows = await sql`SELECT 1 FROM sessions WHERE token_hash = ${sha256(token)} AND expires_at > now() AND NOT mfa_pending`;
   return rows.length > 0;
+}
+
+/** True if the password was correct and only the authenticator code is missing. */
+export async function hasPendingMfa(sql: Sql = db()): Promise<boolean> {
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  if (!token) return false;
+  const rows = await sql`SELECT 1 FROM sessions WHERE token_hash = ${sha256(token)} AND expires_at > now() AND mfa_pending`;
+  return rows.length > 0;
+}
+
+/** Turns the pending session into a full one (after a correct code). */
+export async function completeMfa(sql: Sql = db()) {
+  const jar = await cookies();
+  const token = jar.get(SESSION_COOKIE)?.value;
+  if (!token) return;
+  await sql`DELETE FROM sessions WHERE token_hash = ${sha256(token)}`;
+  await createSession(sql, false);
+}
+
+/** Logs out every device (e.g. after changing the password). */
+export async function destroyAllSessions(sql: Sql = db()) {
+  await sql`DELETE FROM sessions`;
 }
 
 /** Call at the top of every owner-only page and server action. */

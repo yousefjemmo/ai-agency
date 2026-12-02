@@ -34,8 +34,10 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_URL: postgres://agency:${POSTGRES_PASSWORD:-agency}@db:5432/agency
+      BACKUPS_DIR: /backups
     volumes:
       - files:/data/files
+      - ./backups:/backups:ro
     ports:
       # 127.0.0.1 = reachable only from this computer, not from other devices on your Wi-Fi.
       - "127.0.0.1:3000:3000"
@@ -58,6 +60,21 @@ services:
     depends_on:
       migrate: { condition: service_completed_successfully }
     stop_grace_period: 2m
+
+  backup:
+    image: postgres:16
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/scripts/backup.sh"]
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:-agency}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    volumes:
+      # Backups appear in the "backups" folder next to this file (on Windows too).
+      - ./backups:/backups
+      - files:/data/files
+      - ./scripts/backup:/scripts:ro
+    depends_on:
+      db: { condition: service_healthy }
 
 volumes:
   dbdata:

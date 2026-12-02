@@ -5,8 +5,12 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import {
-  createSession, destroySession, hashPassword, ownerExists, requireOwner, validatePasswordStrength, verifyPassword,
+  completeMfa, createSession, destroyAllSessions, destroySession, hasPendingMfa, hashPassword, ownerExists, requireOwner,
+  validatePasswordStrength, verifyPassword,
 } from "@/lib/auth";
+import { cookies } from "next/headers";
+import { hashRecoveryCode, newRecoveryCodes, newTotpSecret, verifyTotp } from "@/lib/totp";
+import { purgeProject } from "@/lib/purge";
 import { businessInputSchema, createBusinessWithProject, updateBusiness } from "@/lib/businesses";
 import { sendMessage } from "@/lib/messages";
 import { ApprovalError, authorizeActionGate, decide, rejectOpportunity } from "@/lib/approvals";
@@ -38,7 +42,7 @@ export async function setupOwnerAction(fd: FormData) {
 
 export async function loginAction(fd: FormData) {
   const sql = db();
-  const [owner] = await sql`SELECT password_hash FROM owner_account WHERE id = 1`;
+  const [owner] = await sql`SELECT password_hash, totp_enabled FROM owner_account WHERE id = 1`;
   if (!owner) redirect("/login");
   // Slow down repeated wrong guesses.
   if (failedLogins > 3) await new Promise((r) => setTimeout(r, Math.min(failedLogins * 500, 5000)));
@@ -47,8 +51,91 @@ export async function loginAction(fd: FormData) {
     redirect(withMsg("/login", "error", "Wrong password."));
   }
   failedLogins = 0;
+  if (owner.totp_enabled) {
+    await createSession(sql, true);
+    redirect("/login");
+  }
   await createSession(sql);
   redirect("/");
+}
+
+/** Second login step: authenticator code or a one-time recovery code. */
+export async function verifyMfaAction(fd: FormData) {
+  const sql = db();
+  if (!(await hasPendingMfa(sql))) redirect("/login");
+  if (failedLogins > 3) await new Promise((r) => setTimeout(r, Math.min(failedLogins * 500, 5000)));
+  const code = str(fd, "code").trim();
+  const [owner] = await sql`SELECT totp_secret, totp_last_step, recovery_codes FROM owner_account WHERE id = 1`;
+  const step = owner?.totp_secret ? verifyTotp(owner.totp_secret, code, Number(owner.totp_last_step)) : null;
+  if (step !== null) {
+    await sql`UPDATE owner_account SET totp_last_step = ${step} WHERE id = 1`;
+  } else {
+    const h = hashRecoveryCode(code);
+    if (!code.includes("-") || !(owner?.recovery_codes as string[] | undefined)?.includes(h)) {
+      failedLogins++;
+      redirect(withMsg("/login", "error", "Wrong code. Try the current code from your app, or a recovery code."));
+    }
+    await sql`UPDATE owner_account SET recovery_codes = array_remove(recovery_codes, ${h}) WHERE id = 1`;
+    await logEvent(sql, { actor: "owner", type: "recovery_code_used" });
+  }
+  failedLogins = 0;
+  await completeMfa(sql);
+  redirect("/");
+}
+
+// ---------------------------------------------------------------------------
+// Security settings: password and two-factor login
+// ---------------------------------------------------------------------------
+async function checkCurrentPassword(fd: FormData) {
+  const [owner] = await db()`SELECT password_hash FROM owner_account WHERE id = 1`;
+  if (!(await verifyPassword(str(fd, "currentPassword"), owner.password_hash))) {
+    redirect(withMsg("/settings", "error", "Your current password is not correct."));
+  }
+}
+
+export async function changePasswordAction(fd: FormData) {
+  await requireOwner();
+  await checkCurrentPassword(fd);
+  const pw = str(fd, "newPassword");
+  const problem = validatePasswordStrength(pw);
+  if (problem) redirect(withMsg("/settings", "error", problem));
+  if (pw !== str(fd, "confirm")) redirect(withMsg("/settings", "error", "The new passwords do not match."));
+  await db()`UPDATE owner_account SET password_hash = ${await hashPassword(pw)}, updated_at = now() WHERE id = 1`;
+  await destroyAllSessions();
+  await createSession();
+  await logEvent(db(), { actor: "owner", type: "password_changed" });
+  redirect(withMsg("/settings", "ok", "Password changed. Other devices were logged out."));
+}
+
+export async function startTotpSetupAction(fd: FormData) {
+  await requireOwner();
+  await checkCurrentPassword(fd);
+  await db()`UPDATE owner_account SET totp_secret = ${newTotpSecret()}, totp_enabled = false WHERE id = 1`;
+  redirect("/settings?totp=setup#security");
+}
+
+export async function confirmTotpAction(fd: FormData) {
+  await requireOwner();
+  const sql = db();
+  const [owner] = await sql`SELECT totp_secret, totp_enabled FROM owner_account WHERE id = 1`;
+  if (!owner.totp_secret || owner.totp_enabled) redirect("/settings#security");
+  const step = verifyTotp(owner.totp_secret, str(fd, "code"), 0);
+  if (step === null) redirect(withMsg("/settings?totp=setup", "error", "That code did not match. Check the time on your phone and try the newest code."));
+  const codes = newRecoveryCodes();
+  await sql`UPDATE owner_account SET totp_enabled = true, totp_last_step = ${step},
+            recovery_codes = ${codes.map(hashRecoveryCode)}::text[] WHERE id = 1`;
+  await logEvent(sql, { actor: "owner", type: "two_factor_enabled" });
+  // Show the recovery codes once (the cookie expires after 2 minutes).
+  (await cookies()).set("recovery_once", codes.join(","), { httpOnly: true, sameSite: "strict", path: "/settings", maxAge: 120 });
+  redirect("/settings?totp=codes#security");
+}
+
+export async function disableTotpAction(fd: FormData) {
+  await requireOwner();
+  await checkCurrentPassword(fd);
+  await db()`UPDATE owner_account SET totp_enabled = false, totp_secret = NULL, recovery_codes = '{}' WHERE id = 1`;
+  await logEvent(db(), { actor: "owner", type: "two_factor_disabled" });
+  redirect(withMsg("/settings", "ok", "Two-factor login is now off."));
 }
 
 export async function logoutAction() {
@@ -281,4 +368,33 @@ export async function deletePhotoAction(fd: FormData) {
   if (p) await deleteStored(p.file_path);
   revalidatePath(`/projects/${projectId}`);
   redirect(withMsg(`/projects/${projectId}`, "ok", "Photo removed."));
+}
+
+// ---------------------------------------------------------------------------
+// Error recovery and data deletion
+// ---------------------------------------------------------------------------
+export async function retryTaskAction(fd: FormData) {
+  await requireOwner();
+  const taskId = uuid.parse(str(fd, "taskId"));
+  const back = str(fd, "back").startsWith("/") ? str(fd, "back") : "/team";
+  const [t] = await db()`
+    UPDATE tasks SET status = 'pending', attempts = 0, retry_at = NULL, error = NULL, finished_at = NULL
+    WHERE id = ${taskId} AND status = 'failed' RETURNING agent_id, project_id`;
+  if (!t) redirect(withMsg(back, "error", "This task is not in a failed state."));
+  await db()`UPDATE agents SET status = 'idle' WHERE id = ${t.agent_id} AND status = 'error'`;
+  await logEvent(db(), { actor: "owner", type: "task_retried", projectId: t.project_id, taskId });
+  revalidatePath("/", "layout");
+  redirect(withMsg(back, "ok", "The task will be tried again."));
+}
+
+export async function eraseBusinessAction(fd: FormData) {
+  await requireOwner();
+  const projectId = uuid.parse(str(fd, "projectId"));
+  try {
+    await purgeProject(db(), projectId, str(fd, "confirmName"));
+  } catch (e) {
+    redirect(withMsg(`/projects/${projectId}`, "error", (e as Error).message));
+  }
+  revalidatePath("/", "layout");
+  redirect(withMsg("/board", "ok", "All data about this business was deleted."));
 }

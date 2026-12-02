@@ -73,6 +73,12 @@ export const EVENT_LABELS: Record<string, string> = {
   reported_to_ceo: "reported to the CEO",
   photos_uploaded: "uploaded photos",
   design_previewed: "checked a design preview",
+  task_retried: "asked to retry a failed task",
+  business_erased: "permanently deleted a business's data",
+  password_changed: "changed the password",
+  two_factor_enabled: "turned on two-factor login",
+  two_factor_disabled: "turned off two-factor login",
+  recovery_code_used: "logged in with a recovery code",
 };
 
 const ACTIVITY_VERBS: Record<string, string> = {

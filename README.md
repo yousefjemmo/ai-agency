@@ -16,7 +16,7 @@ The agency never contacts businesses. Nothing moves forward without your approva
 | 2 | Agent engine (Claude Code on your subscription), CEO, Team Leader, Researcher, Team & Logs page | **Done** |
 | 3 | Photo uploads, Planner, Web Designer (PDF), Copywriter, Editor, pricing note, presentation for approval | **Done** |
 | 4 | Isometric virtual office driven by live agent events | **Done** |
-| 5 | Hardening: backups, two-factor login, error recovery, Windows install check | Next |
+| 5 | Hardening: daily backups + restore, two-factor login, retry failed tasks, GDPR deletion, system status | **Done** |
 
 ### What happens when you post a business (optionally with photos)
 
@@ -137,6 +137,40 @@ Pan, zoom and rotate with the mouse or by touch, and click anyone to see what th
 - **Faded, "Offline":** the agent engine isn't running.
 
 Character model: "RobotExpressive" by Tomás Laulhé, CC0 (public domain). Furniture and rooms are generated in code. See `public/office/CREDITS.txt`.
+
+## Security, backups and maintenance
+
+### Two-factor login (recommended)
+Go to **Settings → Security → Two-factor login → Set up**:
+1. Scan the QR code with an authenticator app (Google Authenticator, Microsoft Authenticator, 2FAS, Aegis…).
+2. Enter the 6-digit code to confirm.
+3. **Save the 8 recovery codes** that appear. Each one logs you in once if you lose your phone.
+
+From then on, logging in needs your password plus the current code from the app.
+
+### Backups
+The `backup` container saves the database and all photos/PDFs every day into the **`backups`** folder next to `docker-compose.yml`, and keeps 14 days (change it with `BACKUP_KEEP_DAYS` in `.env`). **Settings → System status** shows when the last backup was made.
+
+Copy that folder to a USB stick or cloud drive from time to time. A backup on the same PC doesn't help if the PC breaks.
+
+| What | Command |
+|---|---|
+| Back up right now | `docker compose exec backup /scripts/backup.sh once` |
+| List backups | `docker compose exec backup /scripts/restore.sh` |
+| Restore a backup (**replaces all current data**) | `docker compose stop web agents`, then `docker compose exec backup /scripts/restore.sh 2026-12-24_0300`, then `docker compose up -d` |
+
+### When something fails
+- A failed task shows a **Try again** button on the project page and on **Team & Logs**.
+- **Settings → System status** checks the database, the agent engine, your Claude sign-in, the PDF browser, storage and backups. Each problem says what to fix.
+
+### Deleting a business's data (GDPR)
+If a business asks you to delete its data, open the project, go to **Delete all data** and type the business name to confirm. This permanently removes the business, its photos, PDFs, texts, messages and logs. The history only records that a deletion happened, without any details.
+
+### Troubleshooting on Windows
+- **"Docker Desktop is starting…" never finishes:** restart Windows. Make sure virtualization is on (Task Manager → Performance → CPU → "Virtualization: Enabled").
+- **Port 3000 already in use:** another program uses it. Change `127.0.0.1:3000:3000` in `docker-compose.yml` to `127.0.0.1:3001:3000` and open http://localhost:3001.
+- **The agents do nothing:** check Settings → System status. Usually the Claude sign-in token is missing (step 7) or the engine is stopped (`docker compose up -d`).
+- **Line endings:** the repository forces Linux line endings (`.gitattributes`), so the scripts work inside Docker even on Windows. If you downloaded the code as a ZIP instead of with `git clone`, use `git clone`.
 
 ## Photos
 

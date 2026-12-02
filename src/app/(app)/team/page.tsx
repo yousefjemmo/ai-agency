@@ -4,6 +4,7 @@ import { agentsWithStatus } from "@/lib/engine-status";
 import { ACTOR_NAMES, describeEvent, timeAgo } from "@/lib/labels";
 import { AGENCY_TOOLS, BUILTIN_TOOLS, isAgentId } from "@/agents/roster";
 import { AgentStatus } from "@/components/AgentStatus";
+import { retryTaskAction } from "../../actions";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { Empty, PageHeader } from "@/components/ui";
 
@@ -91,6 +92,11 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
                 <span className="font-medium">{ACTOR_NAMES[f.agent_id]}</span> · {f.kind}
                 {f.project_title ? <> · <Link className="text-brand hover:underline" href={`/projects/${f.project_id}`}>{f.project_title}</Link></> : null}
                 <div className="text-xs text-red-700">{f.error?.slice(0, 300)}</div>
+                <form action={retryTaskAction} className="mt-1">
+                  <input type="hidden" name="taskId" value={f.id} />
+                  <input type="hidden" name="back" value="/team" />
+                  <button className="btn-secondary px-2 py-1 text-xs">Try again</button>
+                </form>
               </li>
             ))}
           </ul>
