@@ -190,6 +190,23 @@ describe("agent engine (with scripted stand-in for Claude Code)", () => {
     expect(esc.map((m) => m.recipient)).toEqual(["team_leader"]);
   }, 120_000);
 
+  it("re-reads the messages when the owner retries a failed inbox task", async () => {
+    process.env.FAKE_MODE = "fail";
+    const e = engine({ maxAttempts: 1 });
+    await sendMessage(ctx.sql, { from: "owner", to: "ceo", body: "Please answer me" });
+    await e.tick(); await e.idle();
+    const [failed] = await ctx.sql`SELECT id, status, input FROM tasks WHERE agent_id = 'ceo' AND kind = 'inbox' ORDER BY created_at DESC LIMIT 1`;
+    expect(failed.status).toBe("failed");
+    expect(failed.input.firstMessageId).toBeGreaterThan(0);
+    // Owner clicks "Try again" (same SQL as retryTaskAction).
+    await ctx.sql`UPDATE agents SET last_read_message_id = least(last_read_message_id, ${failed.input.firstMessageId - 1}) WHERE id = 'ceo'`;
+    await ctx.sql`UPDATE tasks SET status = 'cancelled' WHERE id = ${failed.id}`;
+    delete process.env.FAKE_MODE;
+    await drain(e);
+    const replies = await ctx.sql`SELECT body FROM messages WHERE sender = 'ceo' AND recipient = 'owner' ORDER BY id DESC LIMIT 2`;
+    expect(replies.map((r) => r.body)).toContain("Hello! How can I help?");
+  }, 120_000);
+
   it("recovers tasks that were running when the engine stopped", async () => {
     const pid = await newProject("Crash Test");
     const [t] = await ctx.sql`

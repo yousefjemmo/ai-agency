@@ -377,7 +377,22 @@ export async function retryTaskAction(fd: FormData) {
   await requireOwner();
   const taskId = uuid.parse(str(fd, "taskId"));
   const back = str(fd, "back").startsWith("/") ? str(fd, "back") : "/team";
-  const [t] = await db()`
+  const sql = db();
+  const [failed] = await sql`SELECT agent_id, kind, input FROM tasks WHERE id = ${taskId} AND status = 'failed'`;
+  if (!failed) redirect(withMsg(back, "error", "This task is not in a failed state."));
+  if (failed.kind === "inbox") {
+    // Make the agent read those messages again; a new inbox task picks them up.
+    const first = Number(failed.input?.firstMessageId);
+    if (first > 0) {
+      await sql`UPDATE agents SET last_read_message_id = least(last_read_message_id, ${first - 1}) WHERE id = ${failed.agent_id}`;
+    }
+    await sql`UPDATE tasks SET status = 'cancelled', error = coalesce(error, '') || ' (retried by owner)' WHERE id = ${taskId}`;
+    await sql`UPDATE agents SET status = 'idle' WHERE id = ${failed.agent_id} AND status = 'error'`;
+    await logEvent(sql, { actor: "owner", type: "task_retried", taskId });
+    revalidatePath("/", "layout");
+    redirect(withMsg(back, "ok", "The messages will be read again."));
+  }
+  const [t] = await sql`
     UPDATE tasks SET status = 'pending', attempts = 0, retry_at = NULL, error = NULL, finished_at = NULL
     WHERE id = ${taskId} AND status = 'failed' RETURNING agent_id, project_id`;
   if (!t) redirect(withMsg(back, "error", "This task is not in a failed state."));

@@ -119,7 +119,11 @@ export class Engine {
     const [agent] = await sql`SELECT * FROM agents WHERE id = ${agentId}`;
     const model = this.cfg.modelOverride || MODEL_IDS[agent.model] || agent.model;
 
-    const { prompt, readUpTo } = await this.buildPrompt(task, agentId, agent.last_read_message_id);
+    const { prompt, readUpTo, readFrom } = await this.buildPrompt(task, agentId, agent.last_read_message_id);
+    if (task.kind === "inbox" && readFrom !== null) {
+      // Remember which messages this inbox task covers, so a later "Try again" can re-read them.
+      await sql`UPDATE tasks SET input = ${sql.json({ firstMessageId: readFrom, lastMessageId: readUpTo } as never)} WHERE id = ${task.id}`;
+    }
     if (task.kind === "inbox" && readUpTo === null) {
       // Messages were read by an earlier run in the meantime.
       await sql`UPDATE tasks SET status = 'cancelled', finished_at = now() WHERE id = ${task.id}`;
@@ -235,7 +239,7 @@ export class Engine {
         WHERE m.recipient = ${agentId} AND m.id > ${lastRead}
           AND NOT (${agentId !== "ceo" && agentId !== "team_leader"} AND m.kind IN ${sql(SPECIALIST_TASK_MESSAGE_KINDS)})
         ORDER BY m.id LIMIT 30`;
-      if (!msgs.length) return { prompt: "", readUpTo: null };
+      if (!msgs.length) return { prompt: "", readUpTo: null, readFrom: null };
       const lines = msgs.map((m) => {
         const from = m.sender === "owner" ? "Owner" : m.sender === "system" ? "System" : ACTOR_NAMES[m.sender] ?? m.sender;
         const proj = m.project_id ? ` [project "${m.project_title}", id ${m.project_id}]` : "";
@@ -247,6 +251,7 @@ export class Engine {
       return {
         prompt: `You have ${msgs.length} new message(s). Handle them now using your tools.\n${note}\n\n${lines.join("\n\n")}`,
         readUpTo: Number(msgs[msgs.length - 1].id),
+        readFrom: Number(msgs[0].id),
       };
     }
 
@@ -262,6 +267,7 @@ export class Engine {
     return {
       prompt: `Your task ${task.id} (kind: ${task.kind}).\n\nInstructions from the Team Leader:\n${task.instructions ?? "(none)"}${project}${retry}`,
       readUpTo: null,
+      readFrom: null,
     };
   }
 }
