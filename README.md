@@ -14,11 +14,22 @@ The agency never contacts businesses. Nothing moves forward without your approva
 |---|---|---|
 | 1 | Database, owner login, dashboard, CEO chat, business intake, project board, approval system, settings, Docker | **Done** |
 | 2 | Agent engine (Claude Code on your subscription), CEO, Team Leader, Researcher, Team & Logs page | **Done** |
-| 3 | Planner, Web Designer (PDF), Copywriter, Editor, pricing note | Next |
-| 4 | Isometric virtual office driven by live agent events | |
+| 3 | Photo uploads, Planner, Web Designer (PDF), Copywriter, Editor, pricing note, presentation for approval | **Done** |
+| 4 | Isometric virtual office driven by live agent events | Next |
 | 5 | Hardening: tests, backups, error recovery | |
 
-Working now: you post a business, the CEO hands it to the Team Leader, the Team Leader assigns the Researcher, and the Researcher searches the web and writes a sourced report. The Team Leader then reviews it and the CEO reports back to you in the chat. The Planner, Web Designer, Copywriter and Editor start in Phase 3.
+### What happens when you post a business (optionally with photos)
+
+1. **CEO** hands the project to the Team Leader and confirms to you.
+2. **Researcher** checks whether the business really has no website and writes a sourced profile.
+3. **Planner** writes a design brief: colours, fonts, sections, German draft texts, which photo goes where, and suggested add-ons.
+4. **Web Designer** builds the homepage mockup. It looks at its own screenshots to check desktop and mobile, then submits. The mockup is rendered into a **PDF proposal**: cover, desktop pages, smartphone view and next steps, in German. It is never published.
+5. **Copywriter** writes the **German pitch text** (120–200 words).
+6. **Editor** checks both: German spelling, facts, layout and the mobile view. It can send work back, at most twice.
+7. **Team Leader** writes the **internal pricing note**. It picks add-ons from your price list; the prices are calculated by code, not by the AI.
+8. **CEO** presents the PDF and the text in your **Approvals** screen and summarises everything in the chat.
+
+You approve, request changes or reject. If you request changes, your comment goes back through the CEO to the team.
 
 ---
 
@@ -108,10 +119,19 @@ This adds one project clearly marked **[DEMO]**. It is not real agent work.
 
 ---
 
+## Photos
+
+Upload photos when you post a business, or later on the project page (JPG/PNG/WebP, up to 15, 15 MB each). Only you and the agents can see them. The Planner and Web Designer decide where they fit.
+
+Upload photos before the Planner starts (that is, within the first minutes), so they're included in the first design. Photos you add later are used when you request changes.
+
+Photos taken from a business's Instagram or Google Maps belong to the business or the photographer. Using them in a preview shown only to that business is generally low-risk. Ask for permission before using them on a real website.
+
 ## How the agents work
 
 - Every agent is a separate Claude Code process. It is started for one task, with its own instructions (`src/agents/prompts.ts`) and its own model.
 - **Agents only act through tools.** Claude Code's file, shell and other built-in tools are switched off (`--tools`). Only the Researcher gets web search and web page reading.
+- **Design mockups are rendered in a locked-down browser:** JavaScript is off, and nothing outside is loaded except Google Fonts and your uploaded photos.
 - Company actions go through a private tool server (`src/agents/mcp-server.ts`). It offers each agent only its own tools, listed in `src/agents/roster.ts`. A tool outside an agent's list is refused and logged as "blocked".
 - **Agents wake up when there's work:** an unread message, or a task assigned by the Team Leader.
 - **Every run and every tool call is recorded.** It appears on the Team & Logs page, and Phase 4's virtual office will animate from exactly these records.

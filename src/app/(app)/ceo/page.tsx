@@ -89,6 +89,12 @@ export default async function CeoChatPage({ searchParams }: { searchParams: Flas
           </p>
           <form action={postBusinessAction} className="space-y-4">
             <BusinessFields />
+            <div>
+              <label className="label" htmlFor="photos">Photos (optional, JPG/PNG/WebP, up to 15)</label>
+              <input id="photos" name="photos" type="file" multiple accept="image/jpeg,image/png,image/webp"
+                className="block w-full text-sm text-muted file:mr-3 file:rounded-lg file:border-0 file:bg-brand-soft file:px-3 file:py-2 file:text-sm file:font-medium file:text-brand" />
+              <p className="mt-1 text-xs text-muted">The Planner and Web Designer use them in the design. You can add more later on the project page.</p>
+            </div>
             <button className="btn-primary w-full">Hand to the CEO</button>
           </form>
         </section>

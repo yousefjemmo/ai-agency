@@ -134,8 +134,9 @@ export function runClaude(o: RunOptions): Promise<RunOutcome> {
 export function activityFor(tool: string): string {
   const t = tool.replace(/^mcp__agency__/, "");
   if (t === "WebSearch") return "searching";
-  if (t === "WebFetch" || t.startsWith("get_") || t.startsWith("list_")) return "reading";
-  if (["send_message", "reply_to_owner", "report_to_ceo", "delegate_to_team_leader", "assign_task"].includes(t)) return "talking";
+  if (t === "preview_design") return "designing";
+  if (t === "WebFetch" || t.startsWith("get_") || t.startsWith("list_") || t.startsWith("view_")) return "reading";
+  if (["send_message", "reply_to_owner", "report_to_ceo", "delegate_to_team_leader", "assign_task", "present_for_approval"].includes(t)) return "talking";
   if (t.startsWith("submit_") || t === "review_work") return "writing";
   return "working";
 }

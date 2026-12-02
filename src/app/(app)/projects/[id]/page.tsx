@@ -5,7 +5,10 @@ import { actionGateBlocker, gateStates, GATE_LABELS, type ActionGate, type Gate 
 import { ACTOR_NAMES, DELIVERABLE_LABELS, describeEvent, timeAgo, type ProjectStatus } from "@/lib/labels";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { formatEur } from "@/lib/pricing";
-import { authorizeGateAction, rejectBusinessAction, updateBusinessAction, updateDealAction } from "../../../actions";
+import {
+  authorizeGateAction, deletePhotoAction, rejectBusinessAction, updateBusinessAction, updateDealAction, uploadPhotosAction,
+} from "../../../actions";
+import { DeliverableView, fileUrl } from "@/components/DeliverableView";
 import { ApprovalCard, type PendingRequest } from "@/components/ApprovalCard";
 import { BusinessFields } from "@/components/BusinessFields";
 import { Flash } from "@/components/Flash";
@@ -35,10 +38,10 @@ export default async function ProjectPage({
     FROM projects p JOIN businesses b ON b.id = p.business_id WHERE p.id = ${id}`;
   if (!project) notFound();
 
-  const [deliverables, pending, decisions, tasks, states, timeline] = await Promise.all([
+  const [deliverables, pending, decisions, tasks, states, timeline, photos] = await Promise.all([
     sql`SELECT * FROM deliverables WHERE project_id = ${id} ORDER BY kind, version DESC`,
     sql`SELECT r.id, r.project_id, ${project.title}::text AS project_title, r.gate, r.summary, r.created_at,
-               d.version, d.content, d.file_path
+               d.version, d.content, d.file_path, d.meta
         FROM approval_requests r LEFT JOIN deliverables d ON d.id = r.deliverable_id
         WHERE r.project_id = ${id} AND r.status = 'pending' ORDER BY r.created_at`,
     sql`SELECT * FROM approval_decisions WHERE project_id = ${id} ORDER BY id DESC`,
@@ -46,7 +49,9 @@ export default async function ProjectPage({
         WHERE t.project_id = ${id} AND t.kind <> 'inbox' ORDER BY t.created_at DESC`,
     gateStates(sql, id),
     sql`SELECT * FROM events WHERE project_id = ${id} ORDER BY id DESC LIMIT 60`,
+    sql`SELECT id, file_path, original_name, width, height FROM photos WHERE project_id = ${id} ORDER BY uploaded_at`,
   ]);
+  const KIND_ORDER = ["design_pdf", "pitch_text", "pricing_note", "editor_review", "design_brief", "research_report"];
   const latest = new Map<string, (typeof deliverables)[number]>();
   for (const d of deliverables) if (!latest.has(d.kind)) latest.set(d.kind, d);
   const rejected = project.status === "rejected";
@@ -78,18 +83,18 @@ export default async function ProjectPage({
               <Empty>No deliverables yet. They appear here as soon as the team submits them.</Empty>
             ) : (
               <div className="space-y-4">
-                {[...latest.values()].map((d) => (
+                {[...latest.values()].sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind)).map((d) => (
                   <div key={d.id} className="rounded-xl border border-line p-4">
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm">
-                      <span className="font-medium">{DELIVERABLE_LABELS[d.kind] ?? d.kind}</span>
+                      <span className="font-medium">
+                        {DELIVERABLE_LABELS[d.kind] ?? d.kind}
+                        {d.kind === "pricing_note" ? <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] text-amber-800">only for you</span> : null}
+                      </span>
                       <span className="text-xs text-muted">
                         v{d.version} · by {ACTOR_NAMES[d.created_by] ?? d.created_by} · {timeAgo(d.created_at)}
                       </span>
                     </div>
-                    {d.content ? (
-                      <div className="max-h-64 overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{d.content}</div>
-                    ) : null}
-                    {d.file_path ? <div className="text-sm text-muted">File: {d.file_path}</div> : null}
+                    <DeliverableView d={d as never} />
                   </div>
                 ))}
               </div>
@@ -235,6 +240,33 @@ export default async function ProjectPage({
                 <button className="btn-primary w-full">Save details</button>
               </form>
             </details>
+          </section>
+
+          <section className="card p-5 text-sm">
+            <h2 className="mb-1 font-semibold">Photos ({photos.length})</h2>
+            <p className="mb-3 text-xs text-muted">Used by the Planner and Web Designer. Visible only to you and the agents.</p>
+            {photos.length ? (
+              <div className="mb-3 grid grid-cols-3 gap-2">
+                {photos.map((ph) => (
+                  <form key={ph.id} action={deletePhotoAction} className="group relative">
+                    <input type="hidden" name="projectId" value={id} />
+                    <input type="hidden" name="photoId" value={ph.id} />
+                    <a href={fileUrl(ph.file_path)} target="_blank" rel="noreferrer">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={fileUrl(ph.file_path)} alt={ph.original_name ?? "Photo"} className="aspect-square w-full rounded-lg object-cover" />
+                    </a>
+                    <button title="Remove photo" aria-label={`Remove ${ph.original_name ?? "photo"}`}
+                      className="absolute right-1 top-1 rounded-full bg-white/90 px-1.5 text-xs text-red-700 shadow">✕</button>
+                  </form>
+                ))}
+              </div>
+            ) : null}
+            <form action={uploadPhotosAction} className="space-y-2">
+              <input type="hidden" name="projectId" value={id} />
+              <input name="photos" type="file" multiple required accept="image/jpeg,image/png,image/webp" aria-label="Choose photos"
+                className="block w-full text-xs text-muted file:mr-2 file:rounded-lg file:border-0 file:bg-brand-soft file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-brand" />
+              <button className="btn-secondary w-full">Upload photos</button>
+            </form>
           </section>
 
           <section className="card p-5 text-sm">

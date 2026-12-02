@@ -4,7 +4,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import postgres from "postgres";
 import { isAgentId } from "./roster";
-import { allowedTools, runTool, TOOL_DEFS, ToolError } from "./tools";
+import { allowedTools, ImageResult, runTool, TOOL_DEFS, ToolError } from "./tools";
 
 async function main() {
   const agentId = process.env.AGENT_ID ?? "";
@@ -25,11 +25,23 @@ async function main() {
       (async (args: Record<string, unknown>) => {
         try {
           const result = await runTool({ sql, agentId, taskId }, name, args ?? {});
+          if (result instanceof ImageResult) {
+            return {
+              content: [
+                { type: "text" as const, text: result.text },
+                ...result.images.flatMap((img) => [
+                  { type: "text" as const, text: `[${img.label}]` },
+                  { type: "image" as const, data: img.data, mimeType: img.mimeType },
+                ]),
+              ],
+            };
+          }
           const text = typeof result === "string" ? result : JSON.stringify(result, null, 1);
           return { content: [{ type: "text" as const, text }] };
         } catch (e) {
           const msg = e instanceof ToolError ? e.message
-            : e instanceof Error && e.name === "ZodError" ? `Invalid input: ${e.message}` : "Internal error";
+            : e instanceof Error && e.name === "ZodError" ? `Invalid input: ${e.message}`
+            : `Internal error: ${e instanceof Error ? e.message.slice(0, 300) : "unknown"}`;
           if (!(e instanceof ToolError)) console.error(e);
           return { content: [{ type: "text" as const, text: `Error: ${msg}` }], isError: true };
         }

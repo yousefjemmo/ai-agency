@@ -31,6 +31,7 @@ export const DELIVERABLE_LABELS: Record<string, string> = {
   design_pdf: "PDF design preview",
   pitch_text: "Pitch text",
   pricing_note: "Pricing note (internal)",
+  editor_review: "Editor review",
 };
 
 export const ACTOR_NAMES: Record<string, string> = {
@@ -70,6 +71,8 @@ export const EVENT_LABELS: Record<string, string> = {
   work_accepted: "accepted the work",
   revision_requested: "asked for a revision",
   reported_to_ceo: "reported to the CEO",
+  photos_uploaded: "uploaded photos",
+  design_previewed: "checked a design preview",
 };
 
 const ACTIVITY_VERBS: Record<string, string> = {
@@ -77,6 +80,7 @@ const ACTIVITY_VERBS: Record<string, string> = {
   reading: "read",
   talking: "talked",
   writing: "wrote",
+  designing: "designed and checked",
   working: "used a tool",
 };
 
@@ -94,6 +98,17 @@ const TOOL_LABELS: Record<string, string> = {
   review_work: "work review",
   report_to_ceo: "report to the CEO",
   submit_research_report: "research report",
+  list_photos: "photo list",
+  view_photo: "a photo",
+  submit_design_brief: "design brief",
+  get_previous_design_html: "the previous design",
+  preview_design: "design preview",
+  submit_design: "final design (PDF)",
+  submit_pitch_text: "pitch text",
+  view_design: "the design",
+  submit_review: "quality review",
+  submit_pricing_note: "pricing note",
+  present_for_approval: "presentation to you",
   log_progress: "progress note",
 };
 

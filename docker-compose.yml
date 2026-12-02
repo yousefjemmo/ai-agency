@@ -34,6 +34,8 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_URL: postgres://agency:${POSTGRES_PASSWORD:-agency}@db:5432/agency
+    volumes:
+      - files:/data/files
     ports:
       # 127.0.0.1 = reachable only from this computer, not from other devices on your Wi-Fi.
       - "127.0.0.1:3000:3000"
@@ -50,9 +52,14 @@ services:
       AGENT_MAX_PARALLEL: ${AGENT_MAX_PARALLEL:-1}
       AGENT_MAX_RUNS_PER_HOUR: ${AGENT_MAX_RUNS_PER_HOUR:-20}
       AGENT_MODEL_OVERRIDE: ${AGENT_MODEL_OVERRIDE:-}
+    volumes:
+      - files:/data/files
+    shm_size: "1gb"
     depends_on:
       migrate: { condition: service_completed_successfully }
     stop_grace_period: 2m
 
 volumes:
   dbdata:
+  # Photos, PDFs and previews.
+  files:

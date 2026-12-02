@@ -141,8 +141,10 @@ export class Engine {
       databaseUrl: this.cfg.databaseUrl,
       timeoutMs: this.cfg.runTimeoutMs,
       onToolCall: ({ tool, input }) => {
+        const inputProject = (input as { project_id?: unknown } | null)?.project_id;
+        const projectId = task.project_id ?? (typeof inputProject === "string" && /^[0-9a-f-]{36}$/.test(inputProject) ? inputProject : null);
         toolEvents.push(logEvent(sql, {
-          actor: agentId, type: "tool_call", projectId: task.project_id, taskId: task.id,
+          actor: agentId, type: "tool_call", projectId, taskId: task.id,
           payload: { tool: tool.replace(/^mcp__agency__/, ""), activity: activityFor(tool), detail: describeInput(tool, input) },
         }));
       },

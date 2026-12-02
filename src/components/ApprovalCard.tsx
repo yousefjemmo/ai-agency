@@ -2,6 +2,7 @@ import Link from "next/link";
 import { decideAction } from "@/app/actions";
 import { GATE_LABELS, type Gate } from "@/lib/approvals";
 import { timeAgo } from "@/lib/labels";
+import { DeliverableView } from "./DeliverableView";
 
 export type PendingRequest = {
   id: string;
@@ -13,6 +14,7 @@ export type PendingRequest = {
   version: number | null;
   content: string | null;
   file_path: string | null;
+  meta: Record<string, any> | null;
 };
 
 export function ApprovalCard({ r, back, showProject = true }: { r: PendingRequest; back: string; showProject?: boolean }) {
@@ -32,13 +34,8 @@ export function ApprovalCard({ r, back, showProject = true }: { r: PendingReques
       </header>
       <div className="space-y-3 px-5 py-4">
         {r.summary ? <p className="text-sm text-slate-700">{r.summary}</p> : null}
-        {r.content ? (
-          <div className="max-h-72 overflow-y-auto whitespace-pre-wrap rounded-xl bg-slate-50 p-4 text-sm leading-relaxed">
-            {r.content}
-          </div>
-        ) : null}
-        {r.file_path ? (
-          <p className="text-sm text-muted">PDF file: {r.file_path} (opening PDFs in the browser arrives with the PDF pipeline in Phase 3)</p>
+        {r.content || r.file_path ? (
+          <DeliverableView compact d={{ kind: r.gate, version: r.version, content: r.content, file_path: r.file_path, meta: r.meta }} />
         ) : null}
       </div>
       <form action={decideAction} className="space-y-3 border-t border-line px-5 py-4">

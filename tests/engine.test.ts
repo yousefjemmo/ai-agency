@@ -7,6 +7,8 @@ import { Engine, type EngineConfig } from "@/agents/engine";
 import { businessInputSchema, createBusinessWithProject } from "@/lib/businesses";
 import { sendMessage } from "@/lib/messages";
 import { runTool } from "@/agents/tools";
+import { readStored, writeStored } from "@/lib/files";
+import { decide } from "@/lib/approvals";
 
 let ctx: Awaited<ReturnType<typeof freshDb>>;
 let dbUrl: string;
@@ -17,6 +19,8 @@ beforeAll(async () => {
   dbUrl = ctx.url;
   process.env.CLAUDE_BIN = path.join(__dirname, "fake-claude.sh");
   process.env.FAKE_CLAUDE_LOG = logFile;
+  process.env.FILES_DIR = mkdtempSync(path.join(tmpdir(), "agency-files-"));
+  process.env.CHROMIUM_PATH ||= "/opt/pw-browsers/chromium";
 }, 60_000);
 afterAll(async () => { await ctx?.drop(); });
 beforeEach(() => {
@@ -24,7 +28,10 @@ beforeEach(() => {
   delete process.env.FAKE_TL_REVISE;
   delete process.env.FAKE_RESEARCHER_TRY_OWNER;
   delete process.env.FAKE_RESEARCHER_SKIP_SUBMIT;
+  delete process.env.FAKE_STOP_AFTER_RESEARCH;
 });
+
+const PNG_1PX = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==", "base64");
 
 function engine(over: Partial<EngineConfig> = {}) {
   return new Engine(ctx.sql, {
@@ -50,35 +57,54 @@ async function newProject(name: string) {
 }
 
 describe("agent engine (with scripted stand-in for Claude Code)", () => {
-  it("runs owner → CEO → Team Leader → Researcher → Team Leader → CEO → owner", async () => {
+  it("runs the full pipeline: research → brief → design PDF + pitch → editor → pricing → owner approval", async () => {
     const e = engine();
     await e.start();
     const pid = await newProject("Döner Palast");
-    await drain(e);
+    const rel = await writeStored(`projects/${pid}/photos/test.png`, PNG_1PX);
+    await ctx.sql`INSERT INTO photos (project_id, file_path, original_name, mime_type, size_bytes, width, height)
+                  VALUES (${pid}, ${rel}, 'shop.png', 'image/png', ${PNG_1PX.length}, 1, 1)`;
+    await drain(e, 40);
 
     const owner = await ctx.sql`SELECT body FROM messages WHERE sender = 'ceo' AND recipient = 'owner' AND project_id = ${pid} ORDER BY id`;
     expect(owner.map((m) => m.body)).toEqual([
-      "Got it. The team is researching this business now.",
-      "Research finished: no own website found. Recommendation: continue.",
+      "Got it. The team is working on this business now.",
+      "The package is ready in your approval screen.",
     ]);
-    const [biz] = await ctx.sql`SELECT website_status FROM businesses b JOIN projects p ON p.business_id = b.id WHERE p.id = ${pid}`;
-    expect(biz.website_status).toBe("none");
-    const [d] = await ctx.sql`SELECT version, created_by FROM deliverables WHERE project_id = ${pid} AND kind = 'research_report'`;
-    expect(d).toMatchObject({ version: 1, created_by: "researcher" });
-    const tasks = await ctx.sql`SELECT agent_id, kind, status FROM tasks WHERE project_id = ${pid}`;
-    expect(tasks).toEqual([{ agent_id: "researcher", kind: "research", status: "completed" }]);
+    const kinds = await ctx.sql`SELECT kind, version, created_by, file_path FROM deliverables WHERE project_id = ${pid} ORDER BY created_at`;
+    expect(kinds.map((d) => `${d.kind}:${d.created_by}`)).toEqual([
+      "research_report:researcher", "design_brief:planner", "design_pdf:web_designer", "pitch_text:copywriter",
+      "editor_review:editor", "pricing_note:team_leader",
+    ]);
+    // A real PDF was produced.
+    const pdfRow = kinds.find((d) => d.kind === "design_pdf")!;
+    const pdf = await readStored(pdfRow.file_path);
+    expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
+    expect(pdf.length).toBeGreaterThan(20_000);
+    // Pricing comes from the owner's price list, not from the AI.
+    const [note] = await ctx.sql`SELECT content FROM deliverables WHERE project_id = ${pid} AND kind = 'pricing_note'`;
+    expect(note.content).toContain("One-time total: 300,00");
+    expect(note.content).toContain("INTERNAL");
+    // Presented to the owner.
+    const reqs = await ctx.sql`SELECT id, gate FROM approval_requests WHERE project_id = ${pid} AND status = 'pending' ORDER BY gate`;
+    expect(reqs.map((r) => r.gate)).toEqual(["design_pdf", "pitch_text"]);
     const [p] = await ctx.sql`SELECT status FROM projects WHERE id = ${pid}`;
-    expect(p.status).toBe("in_progress");
+    expect(p.status).toBe("awaiting_owner_approval");
+    const tasks = await ctx.sql`SELECT agent_id, kind, status FROM tasks WHERE project_id = ${pid} AND kind <> 'inbox' ORDER BY created_at`;
+    expect(tasks.every((t) => t.status === "completed")).toBe(true);
+    expect(tasks.map((t) => t.kind)).toEqual(["research", "plan", "design", "pitch", "review"]);
 
-    // The office gets real activity: web search and reading were recorded.
-    const acts = await ctx.sql`SELECT payload->>'activity' AS a FROM events WHERE type = 'tool_call' AND actor = 'researcher' AND project_id = ${pid}`;
-    expect(acts.map((r) => r.a)).toEqual(expect.arrayContaining(["searching", "reading", "writing"]));
-    const runs = await ctx.sql`SELECT agent_id, status FROM agent_runs ORDER BY id`;
+    // The office gets real activity.
+    const acts = await ctx.sql`SELECT DISTINCT payload->>'activity' AS a FROM events WHERE type = 'tool_call' AND project_id = ${pid}`;
+    expect(acts.map((r) => r.a)).toEqual(expect.arrayContaining(["searching", "reading", "writing", "talking", "designing"]));
+    const runs = await ctx.sql`SELECT status FROM agent_runs`;
     expect(runs.every((r) => r.status === "succeeded")).toBe(true);
-    expect(runs.map((r) => r.agent_id)).toEqual(["ceo", "team_leader", "researcher", "team_leader", "ceo"]);
-    const agents = await ctx.sql`SELECT status FROM agents WHERE active`;
-    expect(agents.every((a) => a.status === "idle")).toBe(true);
-  }, 120_000);
+
+    // Owner approves both → project approved; CEO is informed.
+    for (const r of reqs) await decide(ctx.sql, { requestId: r.id, decision: "approved" });
+    const [p2] = await ctx.sql`SELECT status FROM projects WHERE id = ${pid}`;
+    expect(p2.status).toBe("approved");
+  }, 240_000);
 
   it("gives each agent only its own tools", async () => {
     const calls = readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
@@ -98,11 +124,21 @@ describe("agent engine (with scripted stand-in for Claude Code)", () => {
     const pid = await newProject("Not Hired Yet Test");
     await expect(runTool({ sql: ctx.sql, agentId: "team_leader", taskId: null }, "assign_task",
       { agent: "web_designer", project_id: pid, kind: "design", instructions: "Design something nice" }))
-      .rejects.toThrow(/cannot receive|not hired/);
+      .rejects.toThrow(/needs a design brief/);
+    await expect(runTool({ sql: ctx.sql, agentId: "web_designer", taskId: null }, "present_for_approval",
+      { project_id: pid, summary: "Look at this please" }))
+      .rejects.toThrow(/not allowed/);
+    await expect(runTool({ sql: ctx.sql, agentId: "ceo", taskId: null }, "present_for_approval",
+      { project_id: pid, summary: "Look at this please" }))
+      .rejects.toThrow(/Both a design PDF and a pitch text/);
+    await expect(runTool({ sql: ctx.sql, agentId: "team_leader", taskId: null }, "submit_pricing_note",
+      { project_id: pid, addons: [{ id: "gold_plated_website", reason: "Because" }], notes: "" }))
+      .rejects.toThrow(/Unknown add-on/);
   });
 
   it("handles a revision request from the Team Leader", async () => {
     process.env.FAKE_TL_REVISE = "1";
+    process.env.FAKE_STOP_AFTER_RESEARCH = "1";
     const e = engine();
     const pid = await newProject("Kiosk Revision");
     await drain(e);
@@ -139,6 +175,7 @@ describe("agent engine (with scripted stand-in for Claude Code)", () => {
 
   it("retries failures and escalates up the hierarchy", async () => {
     process.env.FAKE_RESEARCHER_SKIP_SUBMIT = "1";
+    process.env.FAKE_STOP_AFTER_RESEARCH = "1";
     const e = engine({ maxAttempts: 2 });
     const pid = await newProject("Escalation Test");
     for (let i = 0; i < 10; i++) {

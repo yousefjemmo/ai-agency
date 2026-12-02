@@ -12,6 +12,7 @@ import { sendMessage } from "@/lib/messages";
 import { ApprovalError, authorizeActionGate, decide, rejectOpportunity } from "@/lib/approvals";
 import { brandingSchema, getPricing, pricingSchema, saveSetting } from "@/lib/settings";
 import { logEvent } from "@/lib/events";
+import { deleteStored, inspectImage, MAX_PHOTO_BYTES, MAX_PHOTOS_PER_PROJECT, newPhotoPath, writeStored } from "@/lib/files";
 
 const str = (fd: FormData, k: string) => (fd.get(k) ?? "").toString();
 const withMsg = (path: string, key: "error" | "ok", msg: string) =>
@@ -89,7 +90,11 @@ export async function postBusinessAction(fd: FormData) {
   await requireOwner();
   const parsed = businessFromForm(fd);
   if (!parsed.success) redirect(withMsg("/ceo", "error", parsed.error.issues[0]?.message ?? "Invalid input"));
+  const files = photoFiles(fd);
+  const problem = await checkPhotos(files, 0);
+  if (problem) redirect(withMsg("/ceo", "error", problem));
   const result = await createBusinessWithProject(db(), parsed.data);
+  if (result.ok && files.length) await storePhotos(result.projectId, files);
   if (!result.ok) {
     const msg = `"${result.duplicateOf.name}" is already in the database. This is the existing project.`;
     redirect(withMsg(result.duplicateOf.projectId ? `/projects/${result.duplicateOf.projectId}` : "/ceo", "error", msg));
@@ -222,4 +227,58 @@ export async function savePricingAction(fd: FormData) {
   await logEvent(db(), { actor: "owner", type: "settings_updated", payload: { key: "pricing" } });
   revalidatePath("/settings");
   redirect(withMsg("/settings", "ok", "Pricing saved."));
+}
+
+// ---------------------------------------------------------------------------
+// Photos
+// ---------------------------------------------------------------------------
+function photoFiles(fd: FormData): File[] {
+  return fd.getAll("photos").filter((f): f is File => f instanceof File && f.size > 0);
+}
+
+async function checkPhotos(files: File[], existing: number): Promise<string | null> {
+  if (existing + files.length > MAX_PHOTOS_PER_PROJECT) return `At most ${MAX_PHOTOS_PER_PROJECT} photos per business.`;
+  for (const f of files) {
+    if (f.size > MAX_PHOTO_BYTES) return `"${f.name}" is larger than 15 MB.`;
+    const head = Buffer.from(await f.slice(0, 65536).arrayBuffer());
+    if (!inspectImage(head)) return `"${f.name}" is not a JPG, PNG or WebP image.`;
+  }
+  return null;
+}
+
+async function storePhotos(projectId: string, files: File[]) {
+  const sql = db();
+  for (const f of files) {
+    const buf = Buffer.from(await f.arrayBuffer());
+    const info = inspectImage(buf)!;
+    const rel = await writeStored(newPhotoPath(projectId, info.ext), buf);
+    await sql`
+      INSERT INTO photos (project_id, file_path, original_name, mime_type, size_bytes, width, height)
+      VALUES (${projectId}, ${rel}, ${f.name.slice(0, 200)}, ${info.mime}, ${buf.length}, ${info.width}, ${info.height})`;
+  }
+  await logEvent(sql, { actor: "owner", type: "photos_uploaded", projectId, payload: { count: files.length } });
+}
+
+export async function uploadPhotosAction(fd: FormData) {
+  await requireOwner();
+  const projectId = uuid.parse(str(fd, "projectId"));
+  const back = `/projects/${projectId}`;
+  const files = photoFiles(fd);
+  if (!files.length) redirect(withMsg(back, "error", "Choose at least one photo."));
+  const [{ n }] = await db()`SELECT count(*)::int AS n FROM photos WHERE project_id = ${projectId}`;
+  const problem = await checkPhotos(files, n);
+  if (problem) redirect(withMsg(back, "error", problem));
+  await storePhotos(projectId, files);
+  revalidatePath(back);
+  redirect(withMsg(back, "ok", `${files.length} photo(s) uploaded.`));
+}
+
+export async function deletePhotoAction(fd: FormData) {
+  await requireOwner();
+  const projectId = uuid.parse(str(fd, "projectId"));
+  const photoId = uuid.parse(str(fd, "photoId"));
+  const [p] = await db()`DELETE FROM photos WHERE id = ${photoId} AND project_id = ${projectId} RETURNING file_path`;
+  if (p) await deleteStored(p.file_path);
+  revalidatePath(`/projects/${projectId}`);
+  redirect(withMsg(`/projects/${projectId}`, "ok", "Photo removed."));
 }

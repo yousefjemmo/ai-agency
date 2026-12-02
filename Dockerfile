@@ -11,9 +11,13 @@ COPY . .
 
 # ---- agents: the agent engine + Claude Code (headless) --------------------
 FROM tools AS agents
-ENV DISABLE_AUTOUPDATER=1 NODE_ENV=production
+ENV DISABLE_AUTOUPDATER=1 NODE_ENV=production PLAYWRIGHT_BROWSERS_PATH=/ms-playwright FILES_DIR=/data/files
+# Chromium (the version that matches playwright-core) renders the design mockups and PDFs.
+RUN npx playwright-core install --with-deps chromium \
+ && apt-get install -y --no-install-recommends fonts-noto-color-emoji fonts-dejavu-core \
+ && rm -rf /var/lib/apt/lists/*
 RUN npm install -g @anthropic-ai/claude-code@2.1.334 \
- && useradd --create-home --uid 1001 agency && chown -R agency /app
+ && useradd --create-home --uid 1001 agency && mkdir -p /data/files && chown -R agency /app /data/files
 USER agency
 CMD ["npx", "tsx", "scripts/engine.ts"]
 
@@ -25,8 +29,8 @@ RUN npx next build
 # ---- runtime: small image that only runs the web app ----------------------
 FROM node:22-bookworm-slim AS web
 WORKDIR /app
-ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
-RUN useradd --system --uid 1001 agency
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0 FILES_DIR=/data/files
+RUN useradd --system --uid 1001 agency && mkdir -p /data/files && chown agency /data/files
 COPY --from=build --chown=agency /app/.next/standalone ./
 COPY --from=build --chown=agency /app/.next/static ./.next/static
 COPY --from=build --chown=agency /app/public ./public

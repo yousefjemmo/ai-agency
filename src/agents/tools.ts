@@ -6,13 +6,47 @@ import { canMessage, type Party } from "@/lib/hierarchy";
 import { logEvent } from "@/lib/events";
 import { sendMessage } from "@/lib/messages";
 import { AGENCY_TOOLS, ASSIGNABLE_KINDS, isAgentId, type AgentId } from "./roster";
+import { requestApproval } from "@/lib/approvals";
+import { readStored, writeStored } from "@/lib/files";
+import { getBranding, getPricing } from "@/lib/settings";
+import { formatEur, oneTimeRange, vatExplanation } from "@/lib/pricing";
+import { buildProposalPdf, photoIdsIn, photoThumbnail, renderMockup, type PhotoRef } from "./render";
 
 export class ToolError extends Error {}
+
+/** A tool result that includes images (screenshots, photos) for the agent to look at. */
+export class ImageResult {
+  constructor(public text: string, public images: { data: string; mimeType: string; label: string }[]) {}
+}
 
 export type ToolContext = { sql: Sql; agentId: AgentId; taskId: string | null };
 
 const uuid = z.string().uuid();
 const MAX_REVISIONS = 2;
+const MAX_PREVIEWS_PER_TASK = 8;
+const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Use a 6-digit hex colour like #1a2b3c");
+const SECTION_IDS = ["hero", "services", "about", "menu_prices", "gallery", "reviews", "opening_hours", "contact",
+  "map_directions", "team", "faq", "booking", "footer", "other"] as const;
+
+const briefSchema = z.object({
+  style_summary: z.string().min(20).max(1500),
+  colors: z.object({ primary: hex, secondary: hex, accent: hex, background: hex, text: hex }),
+  fonts: z.object({ heading: z.string().min(2).max(60), body: z.string().min(2).max(60) }),
+  tone: z.string().min(5).max(500),
+  navigation: z.array(z.string().min(1).max(40)).min(2).max(8),
+  sections: z.array(z.object({
+    id: z.enum(SECTION_IDS),
+    title: z.string().min(1).max(120),
+    purpose: z.string().min(5).max(500),
+    content: z.string().min(10).max(4000),
+    photo_ids: z.array(uuid).max(12).optional(),
+  })).min(4).max(14),
+  recommended_addons: z.array(z.object({
+    id: z.string(), qty: z.number().int().min(1).max(20).optional(), reason: z.string().min(5).max(400),
+  })).max(12),
+  notes_for_designer: z.string().max(3000),
+  notes_for_copywriter: z.string().max(3000),
+});
 
 // ---------------------------------------------------------------------------
 // Tool definitions (input schemas + descriptions). The MCP server registers
@@ -34,7 +68,7 @@ export const TOOL_DEFS = {
     description: "Read a deliverable (newest version unless a version is given).",
     input: {
       project_id: uuid,
-      kind: z.enum(["research_report", "design_brief", "design_pdf", "pitch_text", "pricing_note"]),
+      kind: z.enum(["research_report", "design_brief", "design_pdf", "pitch_text", "pricing_note", "editor_review"]),
       version: z.number().int().positive().optional(),
     },
   },
@@ -83,6 +117,62 @@ export const TOOL_DEFS = {
   report_to_ceo: {
     description: "Team Leader only: send the CEO a consolidated report about a project.",
     input: { project_id: uuid, summary: z.string().min(20).max(6000) },
+  },
+  list_photos: {
+    description: "List the photos the owner uploaded for a project (id, size, orientation). Use them in designs as src=\"photo:<id>\".",
+    input: { project_id: uuid },
+  },
+  view_photo: {
+    description: "Look at one uploaded photo (returns a small image).",
+    input: { photo_id: uuid },
+  },
+  submit_design_brief: {
+    description: "Planner only: submit the website design brief for your current task. All website text in German. Ends the task.",
+    input: { brief: briefSchema },
+  },
+  get_previous_design_html: {
+    description: "Web Designer only: get the HTML of the newest submitted design for a project (to revise it).",
+    input: { project_id: uuid },
+  },
+  preview_design: {
+    description: "Web Designer only: render your HTML mockup and look at desktop and mobile screenshots before submitting. " +
+      "Max 8 previews per task.",
+    input: { html: z.string().min(200).max(120_000) },
+  },
+  submit_design: {
+    description: "Web Designer only: submit the final HTML mockup. It is rendered into the PDF proposal. Ends the task.",
+    input: { html: z.string().min(200).max(120_000), notes: z.string().min(10).max(3000) },
+  },
+  submit_pitch_text: {
+    description: "Copywriter only: submit the German pitch text (about 120-200 words) for your current task. Ends the task.",
+    input: { text: z.string().min(300).max(2500) },
+  },
+  view_design: {
+    description: "See the newest (or a given version of a) submitted design: screenshots plus all visible text.",
+    input: { project_id: uuid, version: z.number().int().positive().optional() },
+  },
+  submit_review: {
+    description: "Editor only: submit your review of the newest design and pitch text. Ends the task.",
+    input: {
+      design_verdict: z.enum(["approve", "changes_needed"]),
+      design_issues: z.array(z.string().min(5).max(600)).max(30),
+      pitch_verdict: z.enum(["approve", "changes_needed", "not_reviewed"]),
+      pitch_issues: z.array(z.string().min(5).max(600)).max(30),
+      summary: z.string().min(10).max(2000),
+    },
+  },
+  submit_pricing_note: {
+    description: "Team Leader only: write the internal pricing note for the owner. Pick add-ons by id from the owner's " +
+      "price list (get it with get_project → pricing). Prices are calculated automatically.",
+    input: {
+      project_id: uuid,
+      addons: z.array(z.object({ id: z.string(), qty: z.number().int().min(1).max(20).optional(), reason: z.string().min(5).max(400) })).max(12),
+      notes: z.string().max(2000),
+    },
+  },
+  present_for_approval: {
+    description: "CEO only: present the finished design PDF and pitch text in the owner's approval screen.",
+    input: { project_id: uuid, summary: z.string().min(10).max(2000) },
   },
   submit_research_report: {
     description: "Researcher only: submit the research report for your current task. Ends the task.",
@@ -151,7 +241,12 @@ const IMPL: { [K in ToolName]: (ctx: ToolContext, a: any) => Promise<unknown> } 
       WHERE project_id = ${project_id} AND kind <> 'inbox' ORDER BY created_at`;
     const gates = await sql`
       SELECT gate, decision, comment, decided_at FROM approval_decisions WHERE project_id = ${project_id} ORDER BY id`;
-    return { project: p, deliverables, tasks, owner_decisions: gates };
+    const photos = await sql`SELECT count(*)::int AS n FROM photos WHERE project_id = ${project_id}`;
+    const pricing = await getPricing(sql);
+    return {
+      project: p, deliverables, tasks, owner_decisions: gates, photos_uploaded: photos[0].n,
+      pricing: { base_price: pricing.basePrice, addons: pricing.addons },
+    };
   },
 
   async list_projects({ sql }, { status }) {
@@ -218,6 +313,11 @@ const IMPL: { [K in ToolName]: (ctx: ToolContext, a: any) => Promise<unknown> } 
     if (!kinds.includes(kind)) throw new ToolError(`${agent} can do: ${kinds.join(", ")}`);
     const p = await projectExists(ctx.sql, project_id);
     if (p.status === "rejected") throw new ToolError("The owner rejected this business.");
+    const needs: Record<string, string[]> = { plan: ["research_report"], design: ["design_brief"], pitch: ["design_brief"], review: ["design_pdf", "pitch_text"] };
+    for (const k of needs[kind] ?? []) {
+      const [has] = await ctx.sql`SELECT 1 FROM deliverables WHERE project_id = ${project_id} AND kind = ${k} LIMIT 1`;
+      if (!has) throw new ToolError(`A ${kind} task needs a ${k.replace("_", " ")} first.`);
+    }
     const open = await ctx.sql`
       SELECT id FROM tasks WHERE project_id = ${project_id} AND agent_id = ${agent} AND kind = ${kind}
         AND status IN ('pending', 'assigned', 'in_progress', 'under_review')`;
@@ -281,6 +381,197 @@ const IMPL: { [K in ToolName]: (ctx: ToolContext, a: any) => Promise<unknown> } 
     return "report sent to the CEO";
   },
 
+  async list_photos({ sql }, { project_id }) {
+    const rows = await sql`
+      SELECT id, original_name, width, height, caption, uploaded_at FROM photos WHERE project_id = ${project_id} ORDER BY uploaded_at`;
+    return rows.map((r) => ({
+      id: r.id, file: r.original_name, caption: r.caption, width: r.width, height: r.height,
+      orientation: r.width && r.height ? (r.width > r.height * 1.15 ? "landscape" : r.height > r.width * 1.15 ? "portrait" : "square") : "unknown",
+      use_as: `photo:${r.id}`,
+    }));
+  },
+
+  async view_photo({ sql }, { photo_id }) {
+    const [p] = await sql`SELECT id, file_path, mime_type, original_name FROM photos WHERE id = ${photo_id}`;
+    if (!p) throw new ToolError("Photo not found");
+    const thumb = await photoThumbnail(p as unknown as PhotoRef);
+    return new ImageResult(`Photo ${p.id} (${p.original_name ?? "upload"})`, [{ data: thumb.toString("base64"), mimeType: "image/jpeg", label: "photo" }]);
+  },
+
+  async submit_design_brief(ctx, { brief }) {
+    const t = await currentWorkTask(ctx, "plan");
+    const photos = await ctx.sql`SELECT id FROM photos WHERE project_id = ${t.project_id}`;
+    const known = new Set(photos.map((p) => p.id));
+    const unknown = (brief.sections as { photo_ids?: string[] }[]).flatMap((s) => s.photo_ids ?? []).filter((id) => !known.has(id));
+    if (unknown.length) throw new ToolError(`Unknown photo ids: ${unknown.join(", ")}. Use list_photos.`);
+    const pricing = await getPricing(ctx.sql);
+    const badAddons = (brief.recommended_addons as { id: string }[]).filter((a) => !pricing.addons.some((p) => p.id === a.id));
+    if (badAddons.length) throw new ToolError(`Unknown add-on ids: ${badAddons.map((a) => a.id).join(", ")}. Valid: ${pricing.addons.map((a) => a.id).join(", ")}`);
+    return submitWork(ctx, t, "design_brief", JSON.stringify(brief, null, 2), {}, "Design brief");
+  },
+
+  async get_previous_design_html({ sql }, { project_id }) {
+    const [d] = await sql`SELECT version, meta FROM deliverables WHERE project_id = ${project_id} AND kind = 'design_pdf' ORDER BY version DESC LIMIT 1`;
+    if (!d) throw new ToolError("No design submitted yet for this project.");
+    return `<!-- version ${d.version} -->\n` + (await readStored(d.meta.html)).toString("utf8");
+  },
+
+  async preview_design(ctx, { html }) {
+    const t = await currentWorkTask(ctx, "design");
+    const [{ n }] = await ctx.sql`SELECT count(*)::int AS n FROM events WHERE task_id = ${t.id} AND type = 'design_previewed'`;
+    if (n >= MAX_PREVIEWS_PER_TASK) throw new ToolError("Preview limit reached for this task. Submit your design.");
+    const photos = await projectPhotos(ctx.sql, t.project_id);
+    const r = await renderMockup(html, photos, "preview");
+    await logEvent(ctx.sql, { actor: ctx.agentId, type: "design_previewed", projectId: t.project_id, taskId: t.id });
+    return new ImageResult(
+      `Preview rendered. Desktop height ${r.desktopHeight}px, mobile height ${r.mobileHeight}px.\n` +
+        (r.warnings.length ? `WARNINGS:\n- ${r.warnings.join("\n- ")}` : "No technical warnings.") +
+        `\nImages: ${r.desktopChunks.length} desktop part(s) from top to bottom, then ${r.mobileChunks.length} mobile part(s).`,
+      [
+        ...r.desktopChunks.map((b, i) => ({ data: b.toString("base64"), mimeType: "image/jpeg", label: `desktop ${i + 1}` })),
+        ...r.mobileChunks.map((b, i) => ({ data: b.toString("base64"), mimeType: "image/jpeg", label: `mobile ${i + 1}` })),
+      ],
+    );
+  },
+
+  async submit_design(ctx, { html, notes }) {
+    const t = await currentWorkTask(ctx, "design");
+    const sql = ctx.sql;
+    const photos = await projectPhotos(sql, t.project_id);
+    const [final, preview] = [await renderMockup(html, photos, "final"), await renderMockup(html, photos, "preview")];
+    if (!final.text.trim()) throw new ToolError("The design has no visible text. Check the HTML.");
+    const [{ v }] = await sql`
+      SELECT coalesce(max(version), 0)::int + 1 AS v FROM deliverables WHERE project_id = ${t.project_id} AND kind = 'design_pdf'`;
+    const [biz] = await sql`SELECT b.name, b.city FROM businesses b JOIN projects p ON p.business_id = b.id WHERE p.id = ${t.project_id}`;
+    const pdf = await buildProposalPdf({
+      agency: await getBranding(sql), businessName: biz.name, city: biz.city, version: v,
+      desktop: final.desktop, desktopHeight: final.desktopHeight, mobile: final.mobile, mobileHeight: final.mobileHeight,
+    });
+    const base = `projects/${t.project_id}/designs/v${v}`;
+    await writeStored(`${base}/design.html`, html);
+    await writeStored(`${base}/text.txt`, final.text);
+    await writeStored(`${base}/desktop.jpg`, final.desktop);
+    await writeStored(`${base}/mobile.jpg`, final.mobile);
+    const chunkPaths: { desktop: string[]; mobile: string[] } = { desktop: [], mobile: [] };
+    for (const [i, b] of preview.desktopChunks.entries()) chunkPaths.desktop.push(await writeStored(`${base}/preview-desktop-${i + 1}.jpg`, b));
+    for (const [i, b] of preview.mobileChunks.entries()) chunkPaths.mobile.push(await writeStored(`${base}/preview-mobile-${i + 1}.jpg`, b));
+    const pdfPath = await writeStored(`${base}/proposal.pdf`, pdf);
+    const meta = {
+      html: `${base}/design.html`, text: `${base}/text.txt`, desktop: `${base}/desktop.jpg`, mobile: `${base}/mobile.jpg`,
+      chunks: chunkPaths, warnings: final.warnings, desktop_height: final.desktopHeight, mobile_height: final.mobileHeight,
+      photos_used: photoIdsIn(html), pdf_bytes: pdf.length,
+    };
+    return submitWork(ctx, t, "design_pdf", notes, meta, "PDF design", pdfPath, v);
+  },
+
+  async submit_pitch_text(ctx, { text }) {
+    const t = await currentWorkTask(ctx, "pitch");
+    const words = text.trim().split(/\s+/).length;
+    if (words < 80 || words > 260) throw new ToolError(`The pitch has ${words} words. Aim for 120-200.`);
+    return submitWork(ctx, t, "pitch_text", text.trim(), { words }, "Pitch text");
+  },
+
+  async view_design({ sql }, { project_id, version }) {
+    const [d] = await sql`
+      SELECT version, content, meta FROM deliverables WHERE project_id = ${project_id} AND kind = 'design_pdf'
+        AND ${version ? sql`version = ${version}` : sql`true`} ORDER BY version DESC LIMIT 1`;
+    if (!d) throw new ToolError("No design submitted yet.");
+    const text = (await readStored(d.meta.text)).toString("utf8");
+    const images = [];
+    for (const [i, p] of (d.meta.chunks?.desktop ?? []).entries()) images.push({ data: (await readStored(p)).toString("base64"), mimeType: "image/jpeg", label: `desktop ${i + 1}` });
+    for (const [i, p] of (d.meta.chunks?.mobile ?? []).entries()) images.push({ data: (await readStored(p)).toString("base64"), mimeType: "image/jpeg", label: `mobile ${i + 1}` });
+    return new ImageResult(
+      `Design version ${d.version}. Designer notes: ${d.content}\n` +
+        (d.meta.warnings?.length ? `Render warnings: ${d.meta.warnings.join("; ")}\n` : "") +
+        `Images: desktop parts top to bottom, then mobile parts.\n\nALL VISIBLE TEXT ON THE PAGE:\n${text}`,
+      images,
+    );
+  },
+
+  async submit_review(ctx, a) {
+    const t = await currentWorkTask(ctx, "review");
+    const [vers] = await ctx.sql`
+      SELECT (SELECT max(version) FROM deliverables WHERE project_id = ${t.project_id} AND kind = 'design_pdf') AS design_v,
+             (SELECT max(version) FROM deliverables WHERE project_id = ${t.project_id} AND kind = 'pitch_text') AS pitch_v`;
+    const lines = [
+      `Design (v${vers.design_v ?? "–"}): ${a.design_verdict === "approve" ? "APPROVED" : "CHANGES NEEDED"}`,
+      ...(a.design_issues as string[]).map((i) => `  - ${i}`),
+      `Pitch text (v${vers.pitch_v ?? "–"}): ${a.pitch_verdict === "approve" ? "APPROVED" : a.pitch_verdict === "not_reviewed" ? "not reviewed" : "CHANGES NEEDED"}`,
+      ...(a.pitch_issues as string[]).map((i) => `  - ${i}`),
+      "", `Summary: ${a.summary}`,
+    ];
+    return submitWork(ctx, t, "editor_review", lines.join("\n"),
+      { design_verdict: a.design_verdict, pitch_verdict: a.pitch_verdict, design_version: vers.design_v, pitch_version: vers.pitch_v },
+      `Review (design: ${a.design_verdict}, pitch: ${a.pitch_verdict})`);
+  },
+
+  async submit_pricing_note(ctx, { project_id, addons, notes }) {
+    await projectExists(ctx.sql, project_id);
+    const pricing = await getPricing(ctx.sql);
+    const unknown = (addons as { id: string }[]).filter((a) => !pricing.addons.some((p) => p.id === a.id));
+    if (unknown.length) throw new ToolError(`Unknown add-on ids: ${unknown.map((a) => a.id).join(", ")}. Valid: ${pricing.addons.map((a) => `${a.id} (${a.name})`).join(", ")}`);
+    const sel = addons as { id: string; qty?: number; reason: string }[];
+    const range = oneTimeRange(pricing, sel);
+    const fmt = (min: number, max: number) => (min === max ? formatEur(min) : `${formatEur(min)} – ${formatEur(max)}`);
+    const lines = [`Basic website: ${formatEur(pricing.basePrice)}`];
+    const monthly: string[] = [];
+    for (const s of sel) {
+      const a = pricing.addons.find((p) => p.id === s.id)!;
+      const qty = a.unit === "each" ? s.qty ?? 1 : 1;
+      const price = fmt(a.price * qty, (a.priceMax ?? a.price) * qty);
+      (a.unit === "per month" ? monthly : lines).push(`+ ${a.name}${qty > 1 ? ` ×${qty}` : ""}: ${price}${a.unit === "per month" ? " / month" : ""} (${s.reason})`);
+    }
+    const content = [
+      "INTERNAL: for the owner only. Never shown to the business.", "",
+      ...lines, "",
+      `One-time total: ${fmt(range.min, range.max)}`,
+      range.grossMin !== null ? `Incl. ${pricing.vatRate}% VAT: ${fmt(range.grossMin, range.grossMax!)}` : "",
+      monthly.length ? `\nOptional monthly:\n${monthly.join("\n")}` : "",
+      `\n${vatExplanation(pricing)}`,
+      notes ? `\nTeam Leader notes: ${notes}` : "",
+      "This is a starting point for discussion. The final price is agreed with the customer.",
+    ].filter((l) => l !== "").join("\n");
+    const [{ v }] = await ctx.sql`
+      SELECT coalesce(max(version), 0)::int + 1 AS v FROM deliverables WHERE project_id = ${project_id} AND kind = 'pricing_note'`;
+    await ctx.sql`
+      INSERT INTO deliverables (project_id, kind, version, content, created_by, meta)
+      VALUES (${project_id}, 'pricing_note', ${v}, ${content}, 'team_leader', ${ctx.sql.json({ addons: sel, range } as never)})`;
+    await logEvent(ctx.sql, { actor: "team_leader", type: "deliverable_submitted", projectId: project_id, taskId: ctx.taskId, payload: { kind: "pricing_note", version: v } });
+    return content;
+  },
+
+  async present_for_approval(ctx, { project_id, summary }) {
+    const sql = ctx.sql;
+    await projectExists(sql, project_id);
+    const latest = await sql`
+      SELECT DISTINCT ON (kind) id, kind, version FROM deliverables
+      WHERE project_id = ${project_id} AND kind IN ('design_pdf', 'pitch_text') ORDER BY kind, version DESC`;
+    const byKind = new Map(latest.map((d) => [d.kind as string, d]));
+    if (!byKind.has("design_pdf") || !byKind.has("pitch_text")) throw new ToolError("Both a design PDF and a pitch text are needed.");
+    const open = await sql`SELECT kind FROM tasks WHERE project_id = ${project_id} AND kind <> 'inbox'
+      AND status IN ('pending', 'assigned', 'in_progress', 'under_review')`;
+    if (open.length) throw new ToolError(`The team is still working (open: ${open.map((o) => o.kind).join(", ")}). Wait for the Team Leader's report.`);
+    const [pricing] = await sql`SELECT 1 FROM deliverables WHERE project_id = ${project_id} AND kind = 'pricing_note' LIMIT 1`;
+    if (!pricing) throw new ToolError("The Team Leader has not written the pricing note yet.");
+    const states = await sql`
+      SELECT DISTINCT ON (gate) gate, decision, deliverable_version FROM approval_decisions
+      WHERE project_id = ${project_id} ORDER BY gate, id DESC`;
+    const presented: string[] = [];
+    for (const kind of ["design_pdf", "pitch_text"] as const) {
+      const d = byKind.get(kind)!;
+      const st = states.find((s) => s.gate === kind);
+      if (st?.decision === "approved" && st.deliverable_version === d.version) continue; // already approved
+      try {
+        await requestApproval(sql, { projectId: project_id, gate: kind, deliverableId: d.id, requestedBy: "ceo", summary });
+        presented.push(`${kind} v${d.version}`);
+      } catch (e) {
+        throw new ToolError((e as Error).message);
+      }
+    }
+    if (!presented.length) return "Everything is already approved by the owner.";
+    return `Presented to the owner: ${presented.join(", ")}.`;
+  },
+
   async submit_research_report(ctx, { report, website_status, website_url, sources }) {
     const t = await currentTask(ctx);
     if (t.kind !== "research") throw new ToolError("Your current task is not a research task.");
@@ -313,3 +604,41 @@ const IMPL: { [K in ToolName]: (ctx: ToolContext, a: any) => Promise<unknown> } 
     });
   },
 };
+
+// ---------------------------------------------------------------------------
+// Helpers for specialist submissions
+// ---------------------------------------------------------------------------
+async function currentWorkTask(ctx: ToolContext, kind: string) {
+  const t = await currentTask(ctx);
+  if (t.kind !== kind) throw new ToolError(`Your current task is a ${t.kind} task, not ${kind}.`);
+  if (t.status !== "in_progress") throw new ToolError("This task was already submitted.");
+  return t;
+}
+
+async function projectPhotos(sql: Sql, projectId: string): Promise<PhotoRef[]> {
+  return (await sql`SELECT id, file_path, mime_type FROM photos WHERE project_id = ${projectId}`) as unknown as PhotoRef[];
+}
+
+/** Stores a deliverable, marks the task as submitted and tells the Team Leader. */
+async function submitWork(
+  ctx: ToolContext, t: Record<string, any>, kind: string, content: string, meta: Record<string, unknown>,
+  label: string, filePath: string | null = null, fixedVersion?: number,
+) {
+  return ctx.sql.begin(async (tx) => {
+    const [{ v }] = fixedVersion ? [{ v: fixedVersion }] : await tx`
+      SELECT coalesce(max(version), 0)::int + 1 AS v FROM deliverables WHERE project_id = ${t.project_id} AND kind = ${kind}`;
+    await tx`
+      INSERT INTO deliverables (project_id, kind, version, content, file_path, created_by, meta)
+      VALUES (${t.project_id}, ${kind}, ${v}, ${content}, ${filePath}, ${ctx.agentId}, ${tx.json(meta as never)})`;
+    const summary = `${label} v${v} submitted.`;
+    await tx`UPDATE tasks SET status = 'under_review', result_summary = ${summary}, finished_at = now() WHERE id = ${t.id}`;
+    await tx`UPDATE projects SET status = 'under_review', updated_at = now()
+             WHERE id = ${t.project_id} AND status IN ('in_progress', 'assigned')`;
+    await sendMessage(tx, {
+      from: ctx.agentId, to: "team_leader", kind: "report", projectId: t.project_id,
+      body: `${summary} Task ${t.id} is ready for your review.`,
+    });
+    await logEvent(tx, { actor: ctx.agentId, type: "deliverable_submitted", projectId: t.project_id, taskId: t.id, payload: { kind, version: v } });
+    return summary;
+  });
+}

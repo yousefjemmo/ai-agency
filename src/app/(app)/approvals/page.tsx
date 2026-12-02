@@ -21,7 +21,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Fl
   const sql = db();
   const [pending, history] = await Promise.all([
     sql`SELECT r.id, r.project_id, p.title AS project_title, r.gate, r.summary, r.created_at,
-               d.version, d.content, d.file_path
+               d.version, d.content, d.file_path, d.meta
         FROM approval_requests r
         JOIN projects p ON p.id = r.project_id
         LEFT JOIN deliverables d ON d.id = r.deliverable_id
