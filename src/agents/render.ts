@@ -73,6 +73,8 @@ export type RenderResult = {
   /** Small, readable pieces of the page for the agents. */
   desktopChunks: Buffer[];
   mobileChunks: Buffer[];
+  /** Y positions (px) where a section ends: good places for PDF page breaks. */
+  desktopBreaks: number[];
   text: string;
   warnings: string[];
 };
@@ -89,6 +91,15 @@ export async function renderMockup(html: string, photos: PhotoRef[], mode: "fina
     const desk = await fullShot(d.page, mode === "final" ? MAX_DESKTOP_HEIGHT : 6000, mode === "final" ? 82 : 55);
     const desktopChunks = mode === "preview" ? await chunkShots(d.page, 1500, 6, 60) : [];
     const text = (await d.page.evaluate(() => document.body?.innerText ?? "").catch(() => "")).slice(0, 20_000);
+    const desktopBreaks = await d.page.evaluate(() => {
+      const els = document.querySelectorAll("body > *, body > * > section, body > * > div > section, section, header, footer, main > *");
+      const ys = new Set<number>();
+      els.forEach((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.width > window.innerWidth * 0.6 && r.height > 40) ys.add(Math.round(r.bottom + window.scrollY));
+      });
+      return [...ys].sort((a, b) => a - b);
+    }).catch(() => [] as number[]);
     const overflow = await d.page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth).catch(() => false);
     if (overflow) warnings.push("Desktop layout is wider than the screen (horizontal scrolling).");
     await d.ctx.close();
@@ -104,7 +115,10 @@ export async function renderMockup(html: string, photos: PhotoRef[], mode: "fina
     if (blocked.length) warnings.push(`Blocked external resources (only Google Fonts and photo:<id> are allowed): ${blocked.slice(0, 5).join(", ")}`);
     if (desk.truncated) warnings.push(`Desktop page is very long; only the first ${MAX_DESKTOP_HEIGHT}px are shown.`);
     if (!text.trim()) warnings.push("The page has no visible text. Is the HTML valid?");
-    return { desktop: desk.buf, desktopHeight: desk.height, mobile: mob.buf, mobileHeight: mob.height, desktopChunks, mobileChunks, text, warnings };
+    return {
+      desktop: desk.buf, desktopHeight: desk.height, mobile: mob.buf, mobileHeight: mob.height,
+      desktopChunks, mobileChunks, desktopBreaks: desktopBreaks.filter((y) => y < desk.height), text, warnings,
+    };
   } finally {
     await browser.close();
   }
@@ -134,7 +148,24 @@ export type ProposalInput = {
   version: number;
   desktop: Buffer; desktopHeight: number;
   mobile: Buffer; mobileHeight: number;
+  /** Preferred page-break positions (px), e.g. where sections end. */
+  desktopBreaks?: number[];
 };
+
+/** Splits a tall screenshot into page slices, preferring to cut where a section ends. */
+export function planSlices(totalPx: number, maxPx: number, breaks: number[] = []): [number, number][] {
+  const out: [number, number][] = [];
+  let y = 0;
+  while (y < totalPx - 1) {
+    const limit = y + maxPx;
+    if (limit >= totalPx) { out.push([y, totalPx]); break; }
+    const good = breaks.filter((b) => b > y + maxPx * 0.45 && b <= limit);
+    const end = good.length ? good[good.length - 1] : limit;
+    out.push([y, end]);
+    y = end;
+  }
+  return out;
+}
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
@@ -143,9 +174,10 @@ export async function buildProposalPdf(p: ProposalInput): Promise<Buffer> {
   const mob = `data:image/jpeg;base64,${p.mobile.toString("base64")}`;
   // Desktop screenshot (1440 px wide) shown 180 mm wide, cut into page-sized slices.
   const deskWidthMm = 180;
-  const deskHeightMm = (deskWidthMm * p.desktopHeight) / 1440;
-  const sliceMm = 232;
-  const deskSlices = Math.max(1, Math.ceil(deskHeightMm / sliceMm));
+  const sliceMm = 238;
+  const pxPerMm = 1440 / deskWidthMm;
+  const slices = planSlices(p.desktopHeight, Math.floor(sliceMm * pxPerMm), p.desktopBreaks);
+  const deskSlices = slices.length;
   // Mobile screenshot (390 px wide) shown in phone frames 52 mm wide, one screen per frame.
   const phoneWmm = 52;
   const screenMm = (phoneWmm * 844) / 390;
@@ -154,13 +186,13 @@ export async function buildProposalPdf(p: ProposalInput): Promise<Buffer> {
   const date = new Date().toLocaleDateString("de-DE", { day: "2-digit", month: "long", year: "numeric" });
   const contact = [p.agency.email, p.agency.phone, p.agency.website].filter(Boolean).map(esc).join(" · ");
 
-  const deskPages = Array.from({ length: deskSlices }, (_, i) => `
+  const deskPages = slices.map(([from, to], i) => `
     <section class="page">
       <h2>Startseite – Computer-Ansicht <span>${deskSlices > 1 ? `Teil ${i + 1} von ${deskSlices}` : ""}</span></h2>
       <div class="browser">
         <div class="bar"><i></i><i></i><i></i><b>${esc(p.businessName)}</b></div>
-        <div class="viewport" style="height:${Math.min(sliceMm, deskHeightMm - i * sliceMm).toFixed(1)}mm">
-          <img src="${desk}" style="width:${deskWidthMm}mm;margin-top:-${(i * sliceMm).toFixed(1)}mm">
+        <div class="viewport" style="height:${((to - from) / pxPerMm).toFixed(2)}mm">
+          <img src="${desk}" style="width:${deskWidthMm}mm;margin-top:-${(from / pxPerMm).toFixed(2)}mm">
         </div>
       </div>
     </section>`).join("");

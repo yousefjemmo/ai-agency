@@ -3,6 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { inspectImage, resolveStored } from "@/lib/files";
+import { planSlices } from "@/agents/render";
 
 const PNG_1PX = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==", "base64");
 
@@ -27,5 +28,16 @@ describe("photo checks", () => {
     expect(() => resolveStored("../../etc/passwd")).toThrow(/Invalid/);
     expect(() => resolveStored("/etc/passwd")).toThrow(/Invalid/);
     expect(resolveStored("projects/x/photo.jpg")).toContain(process.env.FILES_DIR);
+  });
+});
+
+describe("PDF page slicing", () => {
+  it("cuts where a section ends, and falls back to a hard cut when no section ends in range", () => {
+    // Breaks at 1800 fits page 1; nothing ends between 2700 and 3800, so page 2 is cut at 3800.
+    expect(planSlices(5000, 2000, [900, 1800, 2600, 3900, 4500])).toEqual([[0, 1800], [1800, 3800], [3800, 5000]]);
+  });
+  it("handles a short page and no breaks", () => {
+    expect(planSlices(1200, 2000)).toEqual([[0, 1200]]);
+    expect(planSlices(4100, 2000)).toEqual([[0, 2000], [2000, 4000], [4000, 4100]]);
   });
 });

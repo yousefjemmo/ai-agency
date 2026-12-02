@@ -254,7 +254,7 @@ export class Engine {
     if (task.project_id) {
       const [p] = await sql`
         SELECT p.id, p.title, p.status, b.name, b.category, b.city, b.postal_code, b.address, b.maps_url, b.phone,
-               b.email, b.opening_hours, b.rating, b.review_count, b.owner_notes
+               b.email, b.opening_hours, b.rating AS google_rating, b.review_count AS google_review_count, b.owner_notes
         FROM projects p JOIN businesses b ON b.id = p.business_id WHERE p.id = ${task.project_id}`;
       project = `\n\nBusiness data posted by the owner:\n${JSON.stringify(p, null, 1)}`;
     }

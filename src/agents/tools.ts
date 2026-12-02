@@ -230,7 +230,7 @@ const IMPL: { [K in ToolName]: (ctx: ToolContext, a: any) => Promise<unknown> } 
   async get_project({ sql }, { project_id }) {
     const [p] = await sql`
       SELECT p.id, p.title, p.status, p.created_at, b.name, b.category, b.city, b.postal_code, b.address,
-             b.maps_url, b.phone, b.email, b.opening_hours, b.rating, b.review_count, b.website_status,
+             b.maps_url, b.phone, b.email, b.opening_hours, b.rating AS google_rating, b.review_count AS google_review_count, b.website_status,
              b.website_url, b.owner_notes, b.research_notes
       FROM projects p JOIN businesses b ON b.id = p.business_id WHERE p.id = ${project_id}`;
     if (!p) throw new ToolError(`Project ${project_id} not found`);
@@ -446,6 +446,7 @@ const IMPL: { [K in ToolName]: (ctx: ToolContext, a: any) => Promise<unknown> } 
     const pdf = await buildProposalPdf({
       agency: await getBranding(sql), businessName: biz.name, city: biz.city, version: v,
       desktop: final.desktop, desktopHeight: final.desktopHeight, mobile: final.mobile, mobileHeight: final.mobileHeight,
+      desktopBreaks: final.desktopBreaks,
     });
     const base = `projects/${t.project_id}/designs/v${v}`;
     await writeStored(`${base}/design.html`, html);

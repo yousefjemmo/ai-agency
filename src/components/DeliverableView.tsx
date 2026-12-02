@@ -36,7 +36,14 @@ export function DeliverableView({ d, compact = false }: { d: DeliverableRow; com
           <a href={fileUrl(d.file_path)} target="_blank" rel="noreferrer" className="btn-primary">Open PDF</a>
           <a href={`${fileUrl(d.file_path)}?download`} className="btn-secondary">Download</a>
         </div>
-        {d.content ? <p className="whitespace-pre-wrap text-sm text-slate-600"><b>Designer notes:</b> {d.content}</p> : null}
+        {d.content ? (
+          compact ? (
+            <details className="text-sm text-slate-600">
+              <summary className="cursor-pointer font-medium">Designer notes</summary>
+              <p className="mt-1 whitespace-pre-wrap">{d.content}</p>
+            </details>
+          ) : <p className="whitespace-pre-wrap text-sm text-slate-600"><b>Designer notes:</b> {d.content}</p>
+        ) : null}
         {meta.warnings?.length ? <p className="text-xs text-amber-700">Render warnings: {meta.warnings.join("; ")}</p> : null}
       </div>
     );
