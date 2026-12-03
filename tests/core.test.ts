@@ -57,6 +57,9 @@ describe("businesses", () => {
     expect(() => businessInputSchema.parse({ name: "X" })).toThrow();
     expect(() => businessInputSchema.parse({ name: "Shop", rating: "7" })).toThrow();
     expect(businessInputSchema.parse({ name: "Shop", rating: "4,6", reviewCount: "12" })).toMatchObject({ rating: 4.6, reviewCount: 12 });
+    // Owner notes may be long (a whole pasted Google listing), up to 10,000 characters.
+    expect(businessInputSchema.parse({ name: "Shop", ownerNotes: "x".repeat(9000) }).ownerNotes).toHaveLength(9000);
+    expect(() => businessInputSchema.parse({ name: "Shop", ownerNotes: "x".repeat(10001) })).toThrow(/10,000/);
   });
   it("creates a business + project and rejects duplicates", async () => {
     const first = await createBusinessWithProject(ctx.sql, input());

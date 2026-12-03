@@ -25,7 +25,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
 
   return (
     <>
-      <PageHeader title="Settings" subtitle="Changes apply to new work. Existing PDFs and notes stay as they were." />
+      <PageHeader title="Settings" subtitle="Changes apply to new work. PDFs and notes that already exist stay as they are." />
       <Flash error={error} ok={ok} />
 
       <section id="security" className="card mb-6 p-5">
@@ -33,16 +33,16 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         <div className="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-2">
           <div>
             <h3 className="text-sm font-medium">Two-factor login {owner.totp_enabled
-              ? <span className="ml-2 rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">On</span>
-              : <span className="ml-2 rounded-full bg-amber-50 px-2 py-0.5 text-xs text-amber-800">Off</span>}</h3>
+              ? <span className="ml-2 rounded-md bg-brand-soft px-2 py-0.5 text-xs text-brand">On</span>
+              : <span className="ml-2 rounded-md bg-saffron-soft px-2 py-0.5 text-xs text-saffron-ink">Off</span>}</h3>
             <p className="mt-1 text-sm text-muted">
               After your password, the login also asks for a 6-digit code from an authenticator app on your phone
               (Google Authenticator, Microsoft Authenticator, 2FAS, Aegis…).
             </p>
             {recoveryCodes ? (
-              <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">
-                <p className="font-medium text-amber-900">Save these recovery codes now. They are shown only this once.</p>
-                <p className="mt-1 text-xs text-amber-900">Each code works one time if you lose your phone. Print them or store them in a password manager.</p>
+              <div className="mt-3 rounded-[10px] border border-saffron/50 bg-saffron-soft p-4 text-sm">
+                <p className="font-medium text-saffron-ink">Save these recovery codes now. They are shown only this once.</p>
+                <p className="mt-1 text-xs text-saffron-ink">Each code works one time if you lose your phone. Print them or store them in a password manager.</p>
                 <ul className="mt-3 grid grid-cols-2 gap-1 font-mono text-sm">{recoveryCodes.map((c) => <li key={c}>{c}</li>)}</ul>
               </div>
             ) : null}

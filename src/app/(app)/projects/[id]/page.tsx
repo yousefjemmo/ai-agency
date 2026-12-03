@@ -19,6 +19,7 @@ const WEBSITE_STATUS: Record<string, string> = {
   unverified: "Not checked yet",
   none: "Confirmed: no website",
   has_website: "Has a website",
+  broken: "Website listed but not working",
 };
 
 export default async function ProjectPage({
@@ -34,7 +35,7 @@ export default async function ProjectPage({
   const sql = db();
   const [project] = await sql`
     SELECT p.*, b.id AS business_id, b.name, b.category, b.city, b.postal_code, b.address, b.maps_url, b.phone,
-           b.email, b.opening_hours, b.rating, b.review_count, b.website_status, b.website_url, b.owner_notes,
+           b.email, b.opening_hours, b.rating, b.review_count, b.website_status, b.website_url, b.owner_notes, b.listed_website,
            b.research_notes
     FROM projects p JOIN businesses b ON b.id = p.business_id WHERE p.id = ${id}`;
   if (!project) notFound();
@@ -61,7 +62,7 @@ export default async function ProjectPage({
   return (
     <>
       <AutoRefresh seconds={8} />
-      <div className="mb-2 text-sm"><Link href="/board" className="text-muted hover:underline">← Project board</Link></div>
+      <div className="mb-2 text-sm"><Link href="/board" className="text-muted hover:text-brand hover:underline">Back to all projects</Link></div>
       <PageHeader title={project.name} subtitle={[project.category, project.city].filter(Boolean).join(" · ")}>
         <StatusPill status={project.status as ProjectStatus} />
       </PageHeader>
@@ -71,7 +72,7 @@ export default async function ProjectPage({
         <div className="space-y-6 xl:col-span-2">
           {pending.length > 0 ? (
             <section className="space-y-4">
-              <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">Waiting for your decision</h2>
+              <h2 className="text-xl font-semibold">Waiting for your decision</h2>
               {pending.map((r) => (
                 <ApprovalCard key={r.id} r={r as unknown as PendingRequest} back={back} showProject={false} />
               ))}
@@ -218,7 +219,7 @@ export default async function ProjectPage({
           <section className="card p-5 text-sm">
             <h2 className="mb-3 font-semibold">Business</h2>
             <dl className="space-y-2">
-              <Row k="Website" v={WEBSITE_STATUS[project.website_status]} />
+              <Row k="Website" v={`${WEBSITE_STATUS[project.website_status]}${project.listed_website ? ` (on Google: ${project.listed_website})` : ""}`} />
               <Row k="Address" v={[project.address, [project.postal_code, project.city].filter(Boolean).join(" ")].filter(Boolean).join(", ")} />
               <Row k="Phone" v={project.phone} />
               <Row k="Email" v={project.email} />
@@ -242,7 +243,7 @@ export default async function ProjectPage({
                     name: project.name, category: project.category, city: project.city, postalCode: project.postal_code,
                     address: project.address, mapsUrl: project.maps_url, phone: project.phone, email: project.email,
                     openingHours: project.opening_hours, rating: project.rating, reviewCount: project.review_count,
-                    ownerNotes: project.owner_notes,
+                    ownerNotes: project.owner_notes, listedWebsite: project.listed_website,
                   }}
                 />
                 <button className="btn-primary w-full">Save details</button>

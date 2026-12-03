@@ -214,7 +214,7 @@ export default function OfficeCanvas({
     host.appendChild(labels.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color("#e9edf2");
+    scene.background = new THREE.Color("#e4eae5");
     const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 200);
     camera.position.set(22, 22, 22);
     const controls = new OrbitControls(camera, labels.domElement);

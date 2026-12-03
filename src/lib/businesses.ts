@@ -37,7 +37,13 @@ export const businessInputSchema = z.object({
   openingHours: optionalText,
   rating: optionalNumber(z.number().min(0, "Rating must be 0–5").max(5, "Rating must be 0–5")),
   reviewCount: optionalNumber(z.number().int("Review count must be a whole number").min(0)),
-  ownerNotes: optionalText,
+  listedWebsite: optionalText,
+  ownerNotes: z
+    .string()
+    .trim()
+    .max(10000, "Notes can be at most 10,000 characters")
+    .optional()
+    .transform((v) => (v ? v : null)),
 });
 export type BusinessInput = z.infer<typeof businessInputSchema>;
 
@@ -73,10 +79,10 @@ export async function createBusinessWithProject(sql: Sql, input: BusinessInput):
     }
     const [b] = await tx`
       INSERT INTO businesses (name, category, city, postal_code, address, maps_url, phone, email,
-                              opening_hours, rating, review_count, owner_notes, dedupe_key)
+                              opening_hours, rating, review_count, owner_notes, listed_website, dedupe_key)
       VALUES (${input.name}, ${input.category}, ${input.city}, ${input.postalCode}, ${input.address},
               ${input.mapsUrl}, ${input.phone}, ${input.email}, ${input.openingHours}, ${input.rating},
-              ${input.reviewCount}, ${input.ownerNotes}, ${key})
+              ${input.reviewCount}, ${input.ownerNotes}, ${input.listedWebsite}, ${key})
       RETURNING id`;
     const title = [input.name, input.city].filter(Boolean).join(", ");
     const [p] = await tx`INSERT INTO projects (business_id, title) VALUES (${b.id}, ${title}) RETURNING id`;
@@ -101,6 +107,6 @@ export async function updateBusiness(sql: Sql, businessId: string, input: Busine
       name = ${input.name}, category = ${input.category}, city = ${input.city}, postal_code = ${input.postalCode},
       address = ${input.address}, maps_url = ${input.mapsUrl}, phone = ${input.phone}, email = ${input.email},
       opening_hours = ${input.openingHours}, rating = ${input.rating}, review_count = ${input.reviewCount},
-      owner_notes = ${input.ownerNotes}, dedupe_key = ${key}, updated_at = now()
+      owner_notes = ${input.ownerNotes}, listed_website = ${input.listedWebsite}, dedupe_key = ${key}, updated_at = now()
     WHERE id = ${businessId}`;
 }

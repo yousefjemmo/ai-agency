@@ -41,7 +41,7 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
     <>
       <AutoRefresh />
       <PageHeader
-        title="Team & Logs"
+        title="Team & logs"
         subtitle="Who is doing what, what each agent may do, and a log of every run and tool call."
       >
         <span className={`rounded-full px-3 py-1 text-xs font-medium ${engine.online ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}>

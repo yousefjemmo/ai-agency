@@ -178,7 +178,7 @@ export const TOOL_DEFS = {
     description: "Researcher only: submit the research report for your current task. Ends the task.",
     input: {
       report: z.string().min(200).max(30000),
-      website_status: z.enum(["none", "has_website", "unclear"]),
+      website_status: z.enum(["none", "has_website", "broken", "unclear"]),
       website_url: z.string().url().optional(),
       sources: z.array(z.string().url()).min(1).max(50),
     },
@@ -231,7 +231,7 @@ const IMPL: { [K in ToolName]: (ctx: ToolContext, a: any) => Promise<unknown> } 
     const [p] = await sql`
       SELECT p.id, p.title, p.status, p.created_at, b.name, b.category, b.city, b.postal_code, b.address,
              b.maps_url, b.phone, b.email, b.opening_hours, b.rating AS google_rating, b.review_count AS google_review_count, b.website_status,
-             b.website_url, b.owner_notes, b.research_notes
+             b.website_url, b.listed_website, b.owner_notes, b.research_notes
       FROM projects p JOIN businesses b ON b.id = p.business_id WHERE p.id = ${project_id}`;
     if (!p) throw new ToolError(`Project ${project_id} not found`);
     const deliverables = await sql`
@@ -243,9 +243,13 @@ const IMPL: { [K in ToolName]: (ctx: ToolContext, a: any) => Promise<unknown> } 
       SELECT gate, decision, comment, decided_at FROM approval_decisions WHERE project_id = ${project_id} ORDER BY id`;
     const photos = await sql`SELECT count(*)::int AS n FROM photos WHERE project_id = ${project_id}`;
     const pricing = await getPricing(sql);
+    const branding = await getBranding(sql);
     return {
       project: p, deliverables, tasks, owner_decisions: gates, photos_uploaded: photos[0].n,
       pricing: { base_price: pricing.basePrice, addons: pricing.addons },
+      // The owner's agency (for signing texts). "Ihre Agentur" means it is not set yet.
+      agency: branding.agencyName === "Ihre Agentur" ? null
+        : { name: branding.agencyName, email: branding.email || null, phone: branding.phone || null, website: branding.website || null },
     };
   },
 
@@ -577,7 +581,9 @@ const IMPL: { [K in ToolName]: (ctx: ToolContext, a: any) => Promise<unknown> } 
     const t = await currentTask(ctx);
     if (t.kind !== "research") throw new ToolError("Your current task is not a research task.");
     if (t.status !== "in_progress") throw new ToolError("This task was already submitted.");
-    if (website_status === "has_website" && !website_url) throw new ToolError("Give the website_url you found.");
+    if ((website_status === "has_website" || website_status === "broken") && !website_url) {
+      throw new ToolError("Give the website_url you checked.");
+    }
     return ctx.sql.begin(async (tx) => {
       const [{ v }] = await tx`
         SELECT coalesce(max(version), 0)::int + 1 AS v FROM deliverables

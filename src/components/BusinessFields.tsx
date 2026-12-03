@@ -1,6 +1,6 @@
 type Values = Partial<Record<
   "name" | "category" | "city" | "postalCode" | "address" | "mapsUrl" | "phone" | "email" |
-  "openingHours" | "rating" | "reviewCount" | "ownerNotes",
+  "openingHours" | "rating" | "reviewCount" | "ownerNotes" | "listedWebsite",
   string | number | null
 >>;
 
@@ -42,6 +42,10 @@ export function BusinessFields({ v = {} }: { v?: Values }) {
         <label className="label" htmlFor="mapsUrl">Google Maps link</label>
         <input className="input" id="mapsUrl" name="mapsUrl" type="url" placeholder="https://maps.app.goo.gl/…" defaultValue={val("mapsUrl")} />
       </div>
+      <div className="sm:col-span-2">
+        <label className="label" htmlFor="listedWebsite">Website shown on Google (if any)</label>
+        <input className="input" id="listedWebsite" name="listedWebsite" placeholder="e.g. sushibendorf.com (the Researcher checks if it really works)" defaultValue={val("listedWebsite")} />
+      </div>
       <div>
         <label className="label" htmlFor="rating">Google rating (0–5)</label>
         <input className="input" id="rating" name="rating" inputMode="decimal" placeholder="4,7" defaultValue={val("rating")} />
@@ -59,8 +63,10 @@ export function BusinessFields({ v = {} }: { v?: Values }) {
         <textarea className="input" id="openingHours" name="openingHours" rows={2} placeholder="Mo–Fr 9–18, Sa 9–14" defaultValue={val("openingHours")} />
       </div>
       <div className="sm:col-span-2">
-        <label className="label" htmlFor="ownerNotes">Your notes for the team</label>
-        <textarea className="input" id="ownerNotes" name="ownerNotes" rows={3} placeholder="Anything you noticed: style, services, photos on Instagram…" defaultValue={val("ownerNotes")} />
+        <label className="label" htmlFor="ownerNotes">Your notes for the team (up to 10,000 characters)</label>
+        <textarea className="input min-h-32" id="ownerNotes" name="ownerNotes" rows={6} maxLength={10000}
+          placeholder="Anything you noticed: style, menu, specialities, what customers praise or criticise, photos on Instagram… You can paste the whole Google listing here."
+          defaultValue={val("ownerNotes")} />
       </div>
     </div>
   );

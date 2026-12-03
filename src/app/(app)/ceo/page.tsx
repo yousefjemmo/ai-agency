@@ -5,6 +5,7 @@ import { Flash, type FlashParams } from "@/components/Flash";
 import { PageHeader } from "@/components/ui";
 import { BusinessFields } from "@/components/BusinessFields";
 import { AutoRefresh } from "@/components/AutoRefresh";
+import { RichText } from "@/components/RichText";
 import { agentsWithStatus } from "@/lib/engine-status";
 import { AGENT_STATUS_LABELS } from "@/lib/labels";
 
@@ -24,7 +25,7 @@ export default async function CeoChatPage({ searchParams }: { searchParams: Flas
   return (
     <>
       <AutoRefresh />
-      <PageHeader title="CEO Chat" subtitle="You talk only to the CEO. The CEO manages everyone else." />
+      <PageHeader title="Talk to the CEO" subtitle="Post a business or ask a question. The CEO hands the work to the team and reports back here." />
       <Flash error={error} ok={ok} />
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-5">
@@ -48,15 +49,15 @@ export default async function CeoChatPage({ searchParams }: { searchParams: Flas
                 return (
                   <div key={m.id} className={`max-w-[85%] ${mine ? "self-end" : "self-start"}`}>
                     <div
-                      className={`whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-sm ${
+                      className={`${mine ? "whitespace-pre-wrap" : ""} rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed ${
                         m.kind === "system"
-                          ? "bg-slate-100 text-slate-600"
+                          ? "bg-brand-soft/60 text-muted"
                           : mine
                             ? "bg-brand text-white"
                             : "border border-line bg-white"
                       }`}
                     >
-                      {m.body}
+                      {mine ? m.body : <RichText text={m.body} />}
                     </div>
                     <div className={`mt-1 text-xs text-muted ${mine ? "text-right" : ""}`}>
                       {m.sender === "system" ? "System · " : m.kind === "system" ? "Decision log · " : m.sender === "ceo" ? "CEO · " : ""}
@@ -82,7 +83,7 @@ export default async function CeoChatPage({ searchParams }: { searchParams: Flas
         </section>
 
         <section className="card p-5 xl:col-span-2">
-          <h2 className="font-semibold">Post a new business</h2>
+          <h2 className="text-xl font-semibold">Post a business</h2>
           <p className="mb-4 mt-1 text-sm text-muted">
             Fill in what you know. Only the name is required. The CEO receives it and starts a project.
             Duplicates are detected automatically.
@@ -95,7 +96,7 @@ export default async function CeoChatPage({ searchParams }: { searchParams: Flas
                 className="block w-full text-sm text-muted file:mr-3 file:rounded-lg file:border-0 file:bg-brand-soft file:px-3 file:py-2 file:text-sm file:font-medium file:text-brand" />
               <p className="mt-1 text-xs text-muted">The Planner and Web Designer use them in the design. You can add more later on the project page.</p>
             </div>
-            <button className="btn-primary w-full">Hand to the CEO</button>
+            <button className="btn-primary w-full py-3 text-base">Hand it to the CEO</button>
           </form>
         </section>
       </div>

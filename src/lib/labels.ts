@@ -5,12 +5,12 @@ export const PROJECT_STATUSES = [
 export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
 
 export const STATUS_LABELS: Record<ProjectStatus, string> = {
-  pending: "Pending",
-  assigned: "Assigned",
-  in_progress: "In Progress",
-  under_review: "Under Review",
+  pending: "New",
+  assigned: "Handed over",
+  in_progress: "In progress",
+  under_review: "Being checked",
   completed: "Completed",
-  awaiting_owner_approval: "Awaiting Your Approval",
+  awaiting_owner_approval: "Waiting for you",
   approved: "Approved",
   rejected: "Rejected",
 };
@@ -22,7 +22,7 @@ export const AGENT_STATUS_LABELS: Record<string, string> = {
   waiting_capacity: "Waiting for capacity",
   in_meeting: "In a meeting",
   error: "Error",
-  not_hired: "Starts in Phase 3",
+  not_hired: "Not hired yet",
 };
 
 export const DELIVERABLE_LABELS: Record<string, string> = {

@@ -3,72 +3,90 @@ import { db } from "@/lib/db";
 import { dashboardStats } from "@/lib/stats";
 import { ACTOR_NAMES, describeEvent, timeAgo } from "@/lib/labels";
 import { agentsWithStatus } from "@/lib/engine-status";
-import { AgentStatus } from "@/components/AgentStatus";
-import { AutoRefresh } from "@/components/AutoRefresh";
 import { formatEur } from "@/lib/pricing";
 import { getPricing } from "@/lib/settings";
-import { Empty, PageHeader } from "@/components/ui";
-
-function Stat({ label, value, hint, href }: { label: string; value: string | number; hint?: string; href?: string }) {
-  const body = (
-    <div className="card h-full p-4 transition hover:border-slate-300">
-      <div className="text-xs font-medium text-muted">{label}</div>
-      <div className="mt-1 text-2xl font-semibold tabular-nums">{value}</div>
-      {hint ? <div className="mt-1 text-xs text-muted">{hint}</div> : null}
-    </div>
-  );
-  return href ? <Link href={href}>{body}</Link> : body;
-}
+import { AgentStatus } from "@/components/AgentStatus";
+import { AutoRefresh } from "@/components/AutoRefresh";
+import { Empty, PageHeader, SectionTitle } from "@/components/ui";
 
 export default async function DashboardPage() {
   const sql = db();
   const [s, { engine, agents }, events, pricing] = await Promise.all([
     dashboardStats(sql),
     agentsWithStatus(sql),
+    // Only the steps that matter to the owner; every technical detail stays in Team & logs.
     sql`SELECT e.*, p.title AS project_title FROM events e LEFT JOIN projects p ON p.id = e.project_id
-        ORDER BY e.id DESC LIMIT 15`,
+        WHERE e.type IN ('business_posted', 'delegated', 'task_assigned', 'deliverable_submitted', 'revision_requested',
+          'reported_to_ceo', 'approval_requested', 'approval_decided', 'opportunity_rejected', 'gate_authorized',
+          'task_failed', 'waiting_for_capacity', 'deal_updated', 'photos_uploaded', 'business_erased', 'task_retried')
+        ORDER BY e.id DESC LIMIT 14`,
     getPricing(sql),
   ]);
   const potential = s.open_approved * pricing.basePrice;
 
+  // The production line, in the order work actually flows.
+  const stations: { label: string; value: number; href?: string; owner?: boolean }[] = [
+    { label: "Businesses posted", value: s.businesses, href: "/board" },
+    { label: "Researched", value: s.researched },
+    { label: "Design planned", value: s.briefs },
+    { label: "PDF designed", value: s.pdfs },
+    { label: "Pitch written", value: s.pitch_texts },
+    { label: "Waiting for you", value: s.awaiting_owner, href: "/approvals", owner: true },
+    { label: "Approved", value: s.approved },
+    { label: "Customers won", value: s.deals_won },
+  ];
+
   return (
     <>
       <AutoRefresh />
-      <PageHeader title="Dashboard" subtitle="Live numbers from the company database." />
+      <PageHeader
+        title="Overview"
+        subtitle={s.awaiting_owner
+          ? `${s.awaiting_owner} decision${s.awaiting_owner > 1 ? "s are" : " is"} waiting for you. Everything else is moving on its own.`
+          : "Nothing is waiting for you right now. Post a business to keep the team busy."}
+      />
 
-      <section className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-6">
-        <Stat label="Businesses posted" value={s.businesses} href="/board" />
-        <Stat label="Confirmed no website" value={s.confirmed_no_website} hint="Checked by the Researcher" />
-        <Stat label="Researched" value={s.researched} />
-        <Stat label="Design briefs" value={s.briefs} />
-        <Stat label="PDF previews" value={s.pdfs} />
-        <Stat label="Pitch texts" value={s.pitch_texts} />
-        <Stat label="Under editor review" value={s.under_review} />
-        <Stat label="Awaiting your approval" value={s.awaiting_owner} href="/approvals" />
-        <Stat label="Approved projects" value={s.approved} />
-        <Stat label="Active projects" value={s.active} />
-        <Stat label="Deals won" value={s.deals_won} hint={s.won_revenue ? formatEur(s.won_revenue) : undefined} />
-        <Stat
-          label="Potential revenue"
-          value={formatEur(potential)}
-          hint={`${s.open_approved} approved × ${formatEur(pricing.basePrice)} base`}
-        />
+      <section aria-label="Production line" className="card overflow-hidden">
+        <ol className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8">
+          {stations.map((st, i) => {
+            const body = (
+              <>
+                <span className={`font-display text-4xl font-semibold leading-none tabular-nums md:text-5xl ${st.owner && st.value ? "text-brand-deep" : st.value ? "text-ink" : "text-muted/50"}`}>
+                  {st.value}
+                </span>
+                <span className={`mt-3 block text-sm leading-snug ${st.owner && st.value ? "font-semibold text-brand-deep" : "text-muted"}`}>{st.label}</span>
+              </>
+            );
+            const cls = `relative block h-full px-5 py-6 ${i > 0 ? "border-l border-line" : ""} ${
+              st.owner && st.value ? "bg-saffron" : st.owner ? "bg-saffron-soft" : ""}`;
+            return (
+              <li key={st.label} className="border-b border-line xl:border-b-0">
+                {st.href ? <Link href={st.href} className={`${cls} hover:bg-brand-soft/60 ${st.owner && st.value ? "hover:bg-saffron/90" : ""}`}>{body}</Link> : <div className={cls}>{body}</div>}
+              </li>
+            );
+          })}
+        </ol>
+        <p className="border-t border-line px-5 py-3 text-sm text-muted">
+          {s.deals_won ? <>Won so far: <b className="text-ink">{formatEur(s.won_revenue)}</b>. </> : null}
+          {s.open_approved
+            ? <>Approved but not yet sold: {s.open_approved}, worth at least <b className="text-ink">{formatEur(potential)}</b> at your base price.</>
+            : <>When you approve a package, its value at your base price ({formatEur(pricing.basePrice)}) shows up here.</>}
+        </p>
       </section>
 
-      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-5">
-        <section className="card p-5 lg:col-span-2">
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="font-semibold"><Link href="/team" className="hover:underline">Team</Link></h2>
-            <span className="text-xs text-muted">{s.pending_tasks} queued tasks</span>
-          </div>
-          <ul className="divide-y divide-line">
+      <div className="mt-10 grid grid-cols-1 gap-10 lg:grid-cols-5">
+        <section className="lg:col-span-2">
+          <SectionTitle aside={s.pending_tasks ? `${s.pending_tasks} tasks queued` : undefined}>
+            <Link href="/team" className="hover:text-brand">Your team</Link>
+          </SectionTitle>
+          <ul className="card divide-y divide-line">
             {agents.map((a) => (
-              <li key={a.id} className="flex items-center justify-between gap-3 py-2.5">
+              <li key={a.id} className="flex items-center justify-between gap-3 px-4 py-3">
                 <div className="min-w-0">
-                  <div className="text-sm font-medium">{a.name}</div>
-                  <div className="truncate text-xs text-muted">
+                  <div className="font-medium">{a.name}</div>
+                  <div className="truncate text-sm text-muted">
                     {a.shown_status === "working" && a.task_project_title
-                      ? `${a.task_kind === "inbox" ? "Reading messages" : a.task_kind} · ${a.task_project_title}`
+                      ? `${a.task_kind === "inbox" ? "Reading messages" : `Working on the ${a.task_kind}`} for ${a.task_project_title}`
                       : a.role}
                   </div>
                 </div>
@@ -77,39 +95,31 @@ export default async function DashboardPage() {
             ))}
           </ul>
           {!engine.online ? (
-            <p className="mt-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">
-              The agent engine is not running, so nobody is working. Start it with <code>docker compose up -d</code>.
-              {engine.heartbeatAt ? ` Last seen ${timeAgo(engine.heartbeatAt)}.` : ""}
+            <p className="mt-3 rounded-md bg-saffron-soft px-4 py-3 text-sm text-saffron-ink">
+              The agents are switched off, so nobody is working. Start Docker Desktop and the agency
+              (double-click <b>Start Agency</b>).{engine.heartbeatAt ? ` Last seen ${timeAgo(engine.heartbeatAt)}.` : ""}
             </p>
           ) : null}
         </section>
 
-        <section className="card p-5 lg:col-span-3">
-          <h2 className="mb-4 font-semibold">Recent activity</h2>
+        <section className="lg:col-span-3">
+          <SectionTitle>What happened</SectionTitle>
           {events.length === 0 ? (
-            <Empty>
-              No activity yet. Post your first business in the <Link className="text-brand underline" href="/ceo">CEO Chat</Link>.
-            </Empty>
+            <Empty>Nothing yet. <Link className="font-medium text-brand underline" href="/ceo">Post your first business</Link> and the team starts.</Empty>
           ) : (
-            <ul className="space-y-3">
+            <ol className="relative space-y-4 border-l-2 border-brand-soft pl-5">
               {events.map((e) => (
-                <li key={e.id} className="flex items-start justify-between gap-4 text-sm">
-                  <div className="min-w-0">
-                    <span className="font-medium">{ACTOR_NAMES[e.actor] ?? e.actor}</span>{" "}
-                    <span className="text-slate-600">{describeEvent(e as never)}</span>
-                    {e.project_title ? (
-                      <>
-                        {" · "}
-                        <Link className="text-brand hover:underline" href={`/projects/${e.project_id}`}>
-                          {e.project_title}
-                        </Link>
-                      </>
-                    ) : null}
-                  </div>
-                  <span className="shrink-0 text-xs text-muted">{timeAgo(e.created_at)}</span>
+                <li key={e.id} className="relative text-[15px] leading-snug">
+                  <span className="absolute -left-[27px] top-1.5 h-3 w-3 rounded-full border-2 border-canvas bg-brand" />
+                  <span className="font-semibold">{ACTOR_NAMES[e.actor] ?? e.actor}</span>{" "}
+                  <span className="text-ink/80">{describeEvent(e as never)}</span>
+                  {e.project_title ? (
+                    <> for <Link className="text-brand underline-offset-2 hover:underline" href={`/projects/${e.project_id}`}>{e.project_title}</Link></>
+                  ) : null}
+                  <span className="mt-0.5 block text-xs text-muted">{timeAgo(e.created_at)}</span>
                 </li>
               ))}
-            </ul>
+            </ol>
           )}
         </section>
       </div>

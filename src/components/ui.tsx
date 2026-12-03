@@ -2,35 +2,45 @@ import { STATUS_LABELS, type ProjectStatus } from "@/lib/labels";
 
 export function PageHeader({ title, subtitle, children }: { title: string; subtitle?: string; children?: React.ReactNode }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
-        {subtitle ? <p className="mt-1 text-sm text-muted">{subtitle}</p> : null}
+    <header className="mb-8 flex flex-wrap items-end justify-between gap-4">
+      <div className="max-w-2xl">
+        <h1 className="text-3xl font-semibold text-ink md:text-[40px] md:leading-[1.05]">{title}</h1>
+        {subtitle ? <p className="mt-2 text-[15px] leading-relaxed text-muted">{subtitle}</p> : null}
       </div>
       {children}
-    </div>
+    </header>
   );
 }
 
+// Status colours: pine family for work in progress, saffron only for the owner's turn.
 const STATUS_STYLE: Record<ProjectStatus, string> = {
-  pending: "bg-slate-100 text-slate-700",
-  assigned: "bg-sky-50 text-sky-700",
-  in_progress: "bg-indigo-50 text-indigo-700",
-  under_review: "bg-violet-50 text-violet-700",
-  completed: "bg-teal-50 text-teal-700",
-  awaiting_owner_approval: "bg-amber-50 text-amber-800",
-  approved: "bg-emerald-50 text-emerald-700",
-  rejected: "bg-red-50 text-red-700",
+  pending: "bg-white text-muted ring-1 ring-line",
+  assigned: "bg-brand-soft text-brand",
+  in_progress: "bg-brand-soft text-brand",
+  under_review: "bg-[#e4ecf1] text-[#2c5266]",
+  completed: "bg-[#e4ecf1] text-[#2c5266]",
+  awaiting_owner_approval: "bg-saffron text-brand-deep font-semibold",
+  approved: "bg-brand text-white",
+  rejected: "bg-[#f6e3de] text-danger",
 };
 
 export function StatusPill({ status }: { status: ProjectStatus }) {
   return (
-    <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${STATUS_STYLE[status]}`}>
+    <span className={`inline-flex rounded-md px-2.5 py-1 text-xs font-medium ${STATUS_STYLE[status]}`}>
       {STATUS_LABELS[status]}
     </span>
   );
 }
 
 export function Empty({ children }: { children: React.ReactNode }) {
-  return <div className="rounded-xl border border-dashed border-line p-6 text-center text-sm text-muted">{children}</div>;
+  return <div className="rounded-[10px] border border-dashed border-line px-6 py-8 text-center text-sm text-muted">{children}</div>;
+}
+
+export function SectionTitle({ children, aside }: { children: React.ReactNode; aside?: React.ReactNode }) {
+  return (
+    <div className="mb-3 flex items-baseline justify-between gap-3">
+      <h2 className="text-xl font-semibold">{children}</h2>
+      {aside ? <span className="text-sm text-muted">{aside}</span> : null}
+    </div>
+  );
 }

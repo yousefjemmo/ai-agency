@@ -81,8 +81,8 @@ export function DeliverableView({ d, compact = false }: { d: DeliverableRow; com
   }
 
   const tone =
-    d.kind === "pricing_note" ? "border-amber-200 bg-amber-50/60" :
-    d.kind === "pitch_text" ? "border-indigo-100 bg-indigo-50/40 font-[450]" : "border-line bg-slate-50";
+    d.kind === "pricing_note" ? "border-saffron/40 bg-saffron-soft/60" :
+    d.kind === "pitch_text" ? "border-brand-soft bg-white text-[15px] leading-7" : "border-line bg-white";
   return (
     <div className={`overflow-y-auto whitespace-pre-wrap rounded-xl border p-4 text-sm leading-relaxed ${tone} ${compact ? "max-h-72" : "max-h-[28rem]"}`}>
       {d.content}

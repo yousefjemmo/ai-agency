@@ -32,12 +32,12 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Fl
 
   return (
     <>
-      <PageHeader title="Approvals" subtitle="Nothing moves past these gates without your decision. Every decision is logged permanently." />
+      <PageHeader title="Your decisions" subtitle="Nothing is sent, built or published without your yes. Every decision is kept permanently." />
       <Flash error={error} ok={ok} />
 
-      <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted">Waiting for you ({pending.length})</h2>
+      <h2 className="mb-4 text-xl font-semibold">{pending.length ? `Waiting for you (${pending.length})` : "Waiting for you"}</h2>
       {pending.length === 0 ? (
-        <Empty>Nothing to approve right now. The CEO will present finished work here.</Empty>
+        <Empty>Nothing to decide right now. When the team finishes a package, the CEO puts it here for you.</Empty>
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {pending.map((r) => (
@@ -46,13 +46,13 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Fl
         </div>
       )}
 
-      <h2 className="mb-3 mt-10 text-sm font-semibold uppercase tracking-wide text-muted">Decision history</h2>
+      <h2 className="mb-4 mt-12 text-xl font-semibold">Earlier decisions</h2>
       {history.length === 0 ? (
         <Empty>No decisions yet.</Empty>
       ) : (
         <div className="card overflow-x-auto">
           <table className="w-full min-w-[640px] text-left text-sm">
-            <thead className="border-b border-line text-xs text-muted">
+            <thead className="border-b border-line text-sm text-muted">
               <tr>
                 <th className="px-4 py-2.5 font-medium">When</th>
                 <th className="px-4 py-2.5 font-medium">Business</th>

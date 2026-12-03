@@ -99,7 +99,16 @@ Keep `.env` private: the token lets anyone use your Claude subscription. It is v
 
 **About usage limits:** the agents share your plan's normal usage limits with your own Claude chats. If a limit is reached, the agents show **"Waiting for capacity"** and continue on their own later. To save usage, set `AGENT_MODEL_OVERRIDE=sonnet` in `.env`.
 
-### Everyday use
+### Everyday use (easiest)
+
+In the `ai-agency` folder, double-click:
+- **Start Agency.bat** – starts Docker Desktop if needed, starts the agency and opens the dashboard.
+- **Stop Agency.bat** – stops it. Your data is kept.
+- **Update Agency.bat** – downloads my newest version and restarts.
+
+Tip: right-click **Start Agency.bat → Send to → Desktop (create shortcut)**.
+
+### Everyday use (commands)
 
 | What | Command (run in the `ai-agency` folder) |
 |---|---|
@@ -169,6 +178,9 @@ If a business asks you to delete its data, open the project, go to **Delete all 
 ### Troubleshooting on Windows
 - **"Docker Desktop is starting…" never finishes:** restart Windows. Make sure virtualization is on (Task Manager → Performance → CPU → "Virtualization: Enabled").
 - **Port 3000 already in use:** another program uses it. Change `127.0.0.1:3000:3000` in `docker-compose.yml` to `127.0.0.1:3001:3000` and open http://localhost:3001.
+- **The dashboard doesn't open (localhost:3000 not reachable):** Docker Desktop isn't running. Double-click **Start Agency.bat**, or start Docker Desktop and run `docker compose up -d`.
+- **"no configuration file provided":** you're not in the project folder. Run `cd $HOME\ai-agency` first.
+- **"claude is not recognized":** Claude Code isn't installed on Windows. Use `docker compose run --rm agents claude setup-token` instead.
 - **The agents do nothing:** check Settings → System status. Usually the Claude sign-in token is missing (step 7) or the engine is stopped (`docker compose up -d`).
 - **Line endings:** the repository forces Linux line endings (`.gitattributes`), so the scripts work inside Docker even on Windows. If you downloaded the code as a ZIP instead of with `git clone`, use `git clone`.
 

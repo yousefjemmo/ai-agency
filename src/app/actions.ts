@@ -169,6 +169,7 @@ function businessFromForm(fd: FormData) {
     openingHours: str(fd, "openingHours"),
     rating: str(fd, "rating"),
     reviewCount: str(fd, "reviewCount"),
+    listedWebsite: str(fd, "listedWebsite"),
     ownerNotes: str(fd, "ownerNotes"),
   });
 }

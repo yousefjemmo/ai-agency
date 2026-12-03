@@ -4,7 +4,7 @@ import { PageHeader } from "@/components/ui";
 export default function OfficePage() {
   return (
     <>
-      <PageHeader title="Virtual Office" subtitle="Your AI team at work, live. Every movement comes from real agent activity." />
+      <PageHeader title="Office" subtitle="Your team at work, live. A character only moves when its agent really does something." />
       <OfficeView />
     </>
   );

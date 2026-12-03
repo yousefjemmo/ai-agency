@@ -10,7 +10,7 @@ export async function dashboardStats(sql: Sql): Promise<DashboardStats> {
   const [r] = await sql`
     SELECT
       (SELECT count(*) FROM businesses)::int AS businesses,
-      (SELECT count(*) FROM businesses WHERE website_status = 'none')::int AS confirmed_no_website,
+      (SELECT count(*) FROM businesses WHERE website_status IN ('none', 'broken'))::int AS confirmed_no_website,
       (SELECT count(DISTINCT project_id) FROM deliverables WHERE kind = 'research_report')::int AS researched,
       (SELECT count(DISTINCT project_id) FROM deliverables WHERE kind = 'design_brief')::int AS briefs,
       (SELECT count(DISTINCT project_id) FROM deliverables WHERE kind = 'design_pdf')::int AS pdfs,
