@@ -1,7 +1,7 @@
 import type { Sql } from "./db";
 
 export type DashboardStats = {
-  businesses: number; confirmed_no_website: number; researched: number; briefs: number; pdfs: number;
+  businesses: number; new_leads: number; confirmed_no_website: number; researched: number; briefs: number; pdfs: number;
   pitch_texts: number; under_review: number; awaiting_owner: number; approved: number; active: number;
   pending_tasks: number; deals_won: number; won_revenue: number; open_approved: number;
 };
@@ -10,6 +10,7 @@ export async function dashboardStats(sql: Sql): Promise<DashboardStats> {
   const [r] = await sql`
     SELECT
       (SELECT count(*) FROM businesses)::int AS businesses,
+      (SELECT count(*) FROM leads WHERE status = 'new')::int AS new_leads,
       (SELECT count(*) FROM businesses WHERE website_status IN ('none', 'broken'))::int AS confirmed_no_website,
       (SELECT count(DISTINCT project_id) FROM deliverables WHERE kind = 'research_report')::int AS researched,
       (SELECT count(DISTINCT project_id) FROM deliverables WHERE kind = 'design_brief')::int AS briefs,

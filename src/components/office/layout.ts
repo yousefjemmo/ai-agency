@@ -45,6 +45,7 @@ const office = (deskX: number, doorX: number): Home => ({
 export const HOMES: Record<string, Home> = {
   ceo: office(-10, -7.6),
   team_leader: office(-3.4, -1.0),
+  searcher: openDesk(-10.0, 1),
   researcher: openDesk(-10.0, 0),
   planner: openDesk(-6.4, 1),
   web_designer: openDesk(-2.6, 0),
@@ -69,6 +70,7 @@ export const ROOMS: Record<string, { entry: P[]; spots: P[]; face: P }> = {
 export const AGENT_COLORS: Record<string, string> = {
   ceo: "#1e293b",
   team_leader: "#4f46e5",
+  searcher: "#8b5cf6",
   researcher: "#0ea5e9",
   planner: "#10b981",
   web_designer: "#f97316",

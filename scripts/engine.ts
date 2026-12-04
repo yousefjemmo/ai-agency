@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import { childEnv, claudeBinary, cleanToken } from "../src/agents/claude-runner";
 import { buildProposalPdf } from "../src/agents/render";
 import { deleteStored, writeStored } from "../src/lib/files";
+import { engineRequest } from "../src/lib/scraper";
 
 type Check = { ok: boolean; detail: string };
 
@@ -55,6 +56,16 @@ async function selfChecks(claudeVersion: string): Promise<Record<string, Check>>
     claude: { ok: true, detail: `Claude Code ${claudeVersion}` },
     sign_in: await checkSignIn(),
   };
+  if (process.env.SCRAPER_URL) {
+    try {
+      const r = await engineRequest("GET", "/api/v1/jobs", undefined, 10_000);
+      checks.scraper = r.status === 200
+        ? { ok: true, detail: "Google Maps scraper answers (used by the Searcher)" }
+        : { ok: false, detail: `Google Maps scraper answered with error ${r.status}` };
+    } catch (e) {
+      checks.scraper = { ok: false, detail: `Google Maps scraper not reachable: ${(e as Error).message}. The Searcher cannot work; everything else does.` };
+    }
+  }
   try {
     const rel = `projects/00000000-0000-0000-0000-000000000000/selfcheck.txt`;
     await writeStored(rel, "ok");

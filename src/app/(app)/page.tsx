@@ -18,7 +18,8 @@ export default async function DashboardPage() {
     sql`SELECT e.*, p.title AS project_title FROM events e LEFT JOIN projects p ON p.id = e.project_id
         WHERE e.type IN ('business_posted', 'delegated', 'task_assigned', 'deliverable_submitted', 'revision_requested',
           'reported_to_ceo', 'approval_requested', 'approval_decided', 'opportunity_rejected', 'gate_authorized',
-          'task_failed', 'waiting_for_capacity', 'deal_updated', 'photos_uploaded', 'business_erased', 'task_retried')
+          'task_failed', 'waiting_for_capacity', 'deal_updated', 'photos_uploaded', 'business_erased', 'task_retried',
+          'leads_found', 'lead_started', 'lead_dismissed')
         ORDER BY e.id DESC LIMIT 14`,
     getPricing(sql),
   ]);
@@ -26,7 +27,8 @@ export default async function DashboardPage() {
 
   // The production line, in the order work actually flows.
   const stations: { label: string; value: number; href?: string; owner?: boolean }[] = [
-    { label: "Businesses posted", value: s.businesses, href: "/board" },
+    { label: "Leads to pick", value: s.new_leads, href: "/leads", owner: true },
+    { label: "Projects started", value: s.businesses, href: "/board" },
     { label: "Researched", value: s.researched },
     { label: "Design planned", value: s.briefs },
     { label: "PDF designed", value: s.pdfs },
@@ -47,7 +49,7 @@ export default async function DashboardPage() {
       />
 
       <section aria-label="Production line" className="card overflow-hidden">
-        <ol className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8">
+        <ol className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 2xl:grid-cols-9">
           {stations.map((st, i) => {
             const body = (
               <>
@@ -60,7 +62,7 @@ export default async function DashboardPage() {
             const cls = `relative block h-full px-5 py-6 ${i > 0 ? "border-l border-line" : ""} ${
               st.owner && st.value ? "bg-saffron" : st.owner ? "bg-saffron-soft" : ""}`;
             return (
-              <li key={st.label} className="border-b border-line xl:border-b-0">
+              <li key={st.label} className="border-b border-line 2xl:border-b-0">
                 {st.href ? <Link href={st.href} className={`${cls} hover:bg-brand-soft/60 ${st.owner && st.value ? "hover:bg-saffron/90" : ""}`}>{body}</Link> : <div className={cls}>{body}</div>}
               </li>
             );

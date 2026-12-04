@@ -414,3 +414,53 @@ export async function eraseBusinessAction(fd: FormData) {
   revalidatePath("/", "layout");
   redirect(withMsg("/board", "ok", "All data about this business was deleted."));
 }
+
+// ---------------------------------------------------------------------------
+// Leads (businesses the Searcher found)
+// ---------------------------------------------------------------------------
+export async function requestSearchAction(fd: FormData) {
+  await requireOwner();
+  const what = str(fd, "what").trim();
+  const where = str(fd, "where").trim();
+  const howMany = Math.min(60, Math.max(1, Number(str(fd, "howMany")) || 10));
+  if (what.length < 2 || where.length < 2) redirect(withMsg("/leads", "error", "Say what kind of business and where."));
+  await sendMessage(db(), {
+    from: "owner", to: "ceo",
+    body: `Please find about ${howMany} ${what} in ${where} without a website and put them on my Leads list.`,
+  });
+  revalidatePath("/", "layout");
+  redirect(withMsg("/leads", "ok", "Sent to the CEO. New leads appear here in a few minutes."));
+}
+
+export async function decideLeadsAction(fd: FormData) {
+  await requireOwner();
+  const ids = fd.getAll("leadId").map(String).filter((id) => uuid.safeParse(id).success);
+  const decision = z.enum(["start", "dismiss"]).parse(str(fd, "decision"));
+  if (!ids.length) redirect(withMsg("/leads", "error", "Tick at least one lead first."));
+  const sql = db();
+  const leads = await sql`SELECT l.*, s.keyword, s.city AS search_city FROM leads l LEFT JOIN lead_searches s ON s.id = l.search_id
+                          WHERE l.id IN ${sql(ids)} AND l.status = 'new'`;
+  if (decision === "dismiss") {
+    await sql`UPDATE leads SET status = 'dismissed', decided_at = now() WHERE id IN ${sql(leads.map((l) => l.id as string))}`;
+    await logEvent(sql, { actor: "owner", type: "lead_dismissed", payload: { count: leads.length } });
+    revalidatePath("/", "layout");
+    redirect(withMsg("/leads", "ok", `${leads.length} lead(s) dismissed.`));
+  }
+  let started = 0;
+  for (const l of leads) {
+    const input = businessInputSchema.parse({
+      name: l.name, category: l.category ?? "", city: l.city ?? "", postalCode: l.postal_code ?? "", address: l.address ?? "",
+      mapsUrl: l.maps_url ?? "", phone: l.phone ?? "", openingHours: l.opening_hours ?? "",
+      rating: l.rating ?? "", reviewCount: l.review_count ?? "", listedWebsite: l.website ?? "",
+      ownerNotes: `Found by the Searcher on Google Maps${l.keyword ? ` (search: ${l.keyword} in ${l.search_city})` : ""}. ` +
+        (l.website_kind === "social_only" ? `Only a social/directory page is listed: ${l.website}.` : "No website listed on Google."),
+    });
+    const r = await createBusinessWithProject(sql, input);
+    const projectId = r.ok ? r.projectId : r.duplicateOf.projectId;
+    await sql`UPDATE leads SET status = 'started', project_id = ${projectId}, decided_at = now() WHERE id = ${l.id}`;
+    if (r.ok) started++;
+  }
+  await logEvent(sql, { actor: "owner", type: "lead_started", payload: { count: started } });
+  revalidatePath("/", "layout");
+  redirect(withMsg("/leads", "ok", `${started} project(s) handed to the CEO.`));
+}

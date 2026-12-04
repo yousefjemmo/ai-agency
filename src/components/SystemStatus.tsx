@@ -29,7 +29,9 @@ export async function SystemStatus() {
     latestBackup(),
   ]);
   const checks = (engine?.checks ?? {}) as Record<string, Check>;
-  const LABELS: Record<string, string> = { claude: "Claude Code", sign_in: "Claude sign-in", storage: "File storage", browser: "PDF browser" };
+  const LABELS: Record<string, string> = {
+    claude: "Claude Code", sign_in: "Claude sign-in", storage: "File storage", browser: "PDF browser", scraper: "Google Maps search",
+  };
   const backupAgeH = backup ? (Date.now() - backup.at.getTime()) / 3_600_000 : null;
   const rows: { label: string; ok: boolean | null; detail: string }[] = [
     { label: "Database", ok: true, detail: "Connected" },

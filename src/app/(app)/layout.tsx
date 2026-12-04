@@ -12,7 +12,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const sql = db();
   const [[counts], engine, branding] = await Promise.all([
     sql`SELECT (SELECT count(*) FROM approval_requests WHERE status = 'pending')::int AS approvals,
-               (SELECT count(*) FROM agents WHERE status = 'working')::int AS working`,
+               (SELECT count(*) FROM agents WHERE status = 'working')::int AS working,
+               (SELECT count(*) FROM leads WHERE status = 'new')::int AS leads`,
     engineStatus(sql),
     getBranding(sql),
   ]);
@@ -21,6 +22,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const nav = [
     { href: "/", label: "Overview" },
     { href: "/ceo", label: "Talk to the CEO" },
+    { href: "/leads", label: "Leads", badge: counts.leads },
     { href: "/approvals", label: "Your decisions", badge: counts.approvals },
     { href: "/board", label: "Projects" },
     { href: "/office", label: "Office" },

@@ -39,6 +39,7 @@ export const ACTOR_NAMES: Record<string, string> = {
   system: "System",
   ceo: "CEO",
   team_leader: "Team Leader",
+  searcher: "Searcher",
   researcher: "Researcher",
   planner: "Planner",
   web_designer: "Web Designer",
@@ -74,6 +75,9 @@ export const EVENT_LABELS: Record<string, string> = {
   photos_uploaded: "uploaded photos",
   design_previewed: "checked a design preview",
   task_retried: "asked to retry a failed task",
+  leads_found: "found new leads",
+  lead_started: "started a project from a lead",
+  lead_dismissed: "dismissed a lead",
   business_erased: "permanently deleted a business's data",
   password_changed: "changed the password",
   two_factor_enabled: "turned on two-factor login",
@@ -115,6 +119,10 @@ const TOOL_LABELS: Record<string, string> = {
   submit_review: "quality review",
   submit_pricing_note: "pricing note",
   present_for_approval: "presentation to you",
+  request_lead_search: "search request to the Team Leader",
+  start_maps_search: "Google Maps search",
+  check_maps_search: "search results",
+  submit_search_report: "search report",
   log_progress: "progress note",
 };
 

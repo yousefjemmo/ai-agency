@@ -11,6 +11,10 @@ import { readStored, writeStored } from "@/lib/files";
 import { getBranding, getPricing } from "@/lib/settings";
 import { formatEur, oneTimeRange, vatExplanation } from "@/lib/pricing";
 import { buildProposalPdf, photoIdsIn, photoThumbnail, renderMockup, type PhotoRef } from "./render";
+import { createSearchJob, findCity, jobRows, jobStatus, rowToCandidate, ScraperError } from "@/lib/scraper";
+
+const MAX_RESULTS_PER_SEARCH = () => Number(process.env.SCRAPER_MAX_RESULTS_PER_SEARCH) || 60;
+const MAX_SEARCHES_PER_DAY = () => Number(process.env.SCRAPER_MAX_SEARCHES_PER_DAY) || 6;
 
 export class ToolError extends Error {}
 
@@ -94,10 +98,10 @@ export const TOOL_DEFS = {
     input: { project_id: uuid, instructions: z.string().min(10).max(4000) },
   },
   assign_task: {
-    description: "Team Leader only: assign a task to a specialist. Available now: agent 'researcher', kind 'research'.",
+    description: "Team Leader only: assign a task to a specialist. project_id is required, except for 'search' tasks.",
     input: {
       agent: z.string(),
-      project_id: uuid,
+      project_id: uuid.optional(),
       kind: z.string(),
       instructions: z.string().min(10).max(4000),
     },
@@ -173,6 +177,31 @@ export const TOOL_DEFS = {
   present_for_approval: {
     description: "CEO only: present the finished design PDF and pitch text in the owner's approval screen.",
     input: { project_id: uuid, summary: z.string().min(10).max(2000) },
+  },
+  request_lead_search: {
+    description: "CEO only: ask the Team Leader to have the Searcher find businesses without a website on Google Maps.",
+    input: {
+      what: z.string().min(2).max(200),
+      where: z.string().min(2).max(200),
+      how_many: z.number().int().min(1).max(60),
+      notes: z.string().max(2000).optional(),
+    },
+  },
+  start_maps_search: {
+    description: "Searcher only: start a Google Maps search (German search term + city). Returns a search_id.",
+    input: {
+      keyword: z.string().min(2).max(100),
+      city: z.string().min(2).max(100),
+      max_results: z.number().int().min(10).max(120),
+    },
+  },
+  check_maps_search: {
+    description: "Searcher only: check a running search; waits up to ~45 s. When done, new leads are saved for the owner.",
+    input: { search_id: uuid },
+  },
+  submit_search_report: {
+    description: "Searcher only: report the results of your search task to the Team Leader. Ends the task.",
+    input: { summary: z.string().min(10).max(3000) },
   },
   submit_research_report: {
     description: "Researcher only: submit the research report for your current task. Ends the task.",
@@ -315,6 +344,15 @@ const IMPL: { [K in ToolName]: (ctx: ToolContext, a: any) => Promise<unknown> } 
     const [a] = await ctx.sql`SELECT active FROM agents WHERE id = ${agent}`;
     if (!a?.active) throw new ToolError(`${agent} is not hired yet (starts in a later build phase).`);
     if (!kinds.includes(kind)) throw new ToolError(`${agent} can do: ${kinds.join(", ")}`);
+    if (kind === "search") {
+      const [t] = await ctx.sql`
+        INSERT INTO tasks (agent_id, assigned_by, kind, instructions, status)
+        VALUES (${agent}, 'team_leader', 'search', ${instructions}, 'pending') RETURNING id`;
+      await sendMessage(ctx.sql, { from: "team_leader", to: agent, kind: "assignment", body: `New search task ${t.id}: ${instructions}` });
+      await logEvent(ctx.sql, { actor: "team_leader", type: "task_assigned", taskId: t.id, payload: { agent, kind } });
+      return { task_id: t.id };
+    }
+    if (!project_id) throw new ToolError("project_id is required for this kind of task.");
     const p = await projectExists(ctx.sql, project_id);
     if (p.status === "rejected") throw new ToolError("The owner rejected this business.");
     const needs: Record<string, string[]> = { plan: ["research_report"], design: ["design_brief"], pitch: ["design_brief"], review: ["design_pdf", "pitch_text"] };
@@ -575,6 +613,97 @@ const IMPL: { [K in ToolName]: (ctx: ToolContext, a: any) => Promise<unknown> } 
     }
     if (!presented.length) return "Everything is already approved by the owner.";
     return `Presented to the owner: ${presented.join(", ")}.`;
+  },
+
+  async request_lead_search(ctx, { what, where, how_many, notes }) {
+    const body = `Search request from the owner: find about ${how_many} ${what} in ${where} that have no website.` +
+      (notes ? ` Notes: ${notes}` : "") + " Assign a search task to the Searcher.";
+    await sendMessage(ctx.sql, { from: "ceo", to: "team_leader", kind: "assignment", body });
+    await logEvent(ctx.sql, { actor: "ceo", type: "delegated", taskId: ctx.taskId, payload: { to: "team_leader", search: true } });
+    return "search request sent to the Team Leader";
+  },
+
+  async start_maps_search(ctx, { keyword, city, max_results }) {
+    const t = await currentWorkTask(ctx, "search");
+    const [{ today }] = await ctx.sql`SELECT count(*)::int AS today FROM lead_searches WHERE created_at > now() - interval '24 hours'`;
+    if (today >= MAX_SEARCHES_PER_DAY()) {
+      throw new ToolError(`Daily search limit reached (${MAX_SEARCHES_PER_DAY()} searches per 24 hours) to protect the owner's internet connection from being blocked by Google. Report what you have.`);
+    }
+    const [{ mine }] = await ctx.sql`SELECT count(*)::int AS mine FROM lead_searches WHERE task_id = ${t.id}`;
+    if (mine >= 3) throw new ToolError("At most 3 searches per task. Submit your report.");
+    const max = Math.min(max_results, MAX_RESULTS_PER_SEARCH());
+    try {
+      const place = await findCity(city);
+      const depth = Math.max(1, Math.ceil(max / 20));
+      // Small towns may be missing from the scraper's town list: then let Google place "keyword in town".
+      const jobId = place
+        ? await createSearchJob({ keyword, lat: place.lat, lon: place.lon, depth, name: `${keyword} ${city}` })
+        : await createSearchJob({ keyword: `${keyword} in ${city}`, depth, name: `${keyword} ${city}` });
+      const [s] = await ctx.sql`
+        INSERT INTO lead_searches (task_id, keyword, city, max_results, engine_job_id)
+        VALUES (${t.id}, ${keyword}, ${place?.label ?? city}, ${max}, ${jobId}) RETURNING id`;
+      await logEvent(ctx.sql, { actor: ctx.agentId, type: "progress", taskId: t.id, payload: { note: `Searching Google Maps: ${keyword} in ${place?.label ?? city}` } });
+      return { search_id: s.id, searching: `${keyword} near ${place?.label ?? city}`, max_results: max, note: "Now call check_maps_search with this search_id." };
+    } catch (e) {
+      if (e instanceof ScraperError) throw new ToolError(e.message);
+      throw e;
+    }
+  },
+
+  async check_maps_search(ctx, { search_id }) {
+    const t = await currentWorkTask(ctx, "search");
+    const [s] = await ctx.sql`SELECT * FROM lead_searches WHERE id = ${search_id} AND task_id = ${t.id}`;
+    if (!s) throw new ToolError("Unknown search_id for your task.");
+    if (s.status !== "running") return { status: s.status, found: s.found, new_leads: s.kept, error: s.error };
+    try {
+      let st = await jobStatus(s.engine_job_id);
+      const until = Date.now() + 45_000;
+      while ((st.status === "pending" || st.status === "working") && Date.now() < until) {
+        await new Promise((r) => setTimeout(r, 5000));
+        st = await jobStatus(s.engine_job_id);
+      }
+      if (st.status === "pending" || st.status === "working") {
+        return { status: "still running", places_so_far: st.places, percent: st.percent, note: "Call check_maps_search again." };
+      }
+      if (st.status === "failed") {
+        await ctx.sql`UPDATE lead_searches SET status = 'failed', error = ${st.error}, finished_at = now() WHERE id = ${s.id}`;
+        return { status: "failed", error: st.error ?? "unknown error (Google may be limiting requests from this connection)" };
+      }
+      const rows = await jobRows(s.engine_job_id);
+      const candidates = rows.map(rowToCandidate).filter((c): c is NonNullable<typeof c> => c !== null);
+      const saved: { name: string; category: string | null; city: string | null; rating: number | null; website: string }[] = [];
+      for (const c of candidates) {
+        const [dup] = await ctx.sql`SELECT 1 FROM businesses WHERE dedupe_key = ${c.dedupeKey} UNION ALL SELECT 1 FROM leads WHERE dedupe_key = ${c.dedupeKey} LIMIT 1`;
+        if (dup) continue;
+        await ctx.sql`
+          INSERT INTO leads (search_id, name, category, address, postal_code, city, phone, maps_url, rating, review_count,
+                             website, website_kind, opening_hours, place_id, dedupe_key)
+          VALUES (${s.id}, ${c.name}, ${c.category}, ${c.address}, ${c.postalCode}, ${c.city}, ${c.phone}, ${c.mapsUrl},
+                  ${c.rating}, ${c.reviewCount}, ${c.website}, ${c.websiteKind}, ${c.openingHours}, ${c.placeId}, ${c.dedupeKey})
+          ON CONFLICT (dedupe_key) DO NOTHING`;
+        saved.push({ name: c.name, category: c.category, city: c.city, rating: c.rating, website: c.websiteKind === "none" ? "none" : "social page only" });
+      }
+      await ctx.sql`UPDATE lead_searches SET status = 'done', found = ${rows.length}, kept = ${saved.length}, finished_at = now() WHERE id = ${s.id}`;
+      await logEvent(ctx.sql, { actor: ctx.agentId, type: "leads_found", taskId: t.id, payload: { count: saved.length, search: `${s.keyword} ${s.city}` } });
+      return {
+        status: "done", places_found: rows.length, without_website: candidates.length,
+        new_leads_saved: saved.length, skipped_already_known: candidates.length - saved.length, leads: saved.slice(0, 60),
+      };
+    } catch (e) {
+      if (e instanceof ScraperError) throw new ToolError(e.message);
+      throw e;
+    }
+  },
+
+  async submit_search_report(ctx, { summary }) {
+    const t = await currentWorkTask(ctx, "search");
+    const [{ n }] = await ctx.sql`
+      SELECT coalesce(sum(kept), 0)::int AS n FROM lead_searches WHERE task_id = ${t.id} AND status = 'done'`;
+    const result = `Search finished: ${n} new lead(s) on the Leads page.`;
+    await ctx.sql`UPDATE tasks SET status = 'under_review', result_summary = ${`${result} ${summary}`.slice(0, 1000)}, finished_at = now() WHERE id = ${t.id}`;
+    await sendMessage(ctx.sql, { from: ctx.agentId, to: "team_leader", kind: "report", body: `${result} ${summary} Task ${t.id} is ready for your review.` });
+    await logEvent(ctx.sql, { actor: ctx.agentId, type: "deliverable_submitted", taskId: t.id, payload: { kind: "search_report", version: 1 } });
+    return result;
   },
 
   async submit_research_report(ctx, { report, website_status, website_url, sources }) {

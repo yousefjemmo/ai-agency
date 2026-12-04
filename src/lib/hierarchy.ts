@@ -2,7 +2,7 @@
 // owner and the Team Leader; the Team Leader manages all specialists.
 // Specialists may also hand work to each other along the production line,
 // but never to the owner or the CEO.
-export const SPECIALISTS = ["researcher", "planner", "web_designer", "copywriter", "editor"] as const;
+export const SPECIALISTS = ["searcher", "researcher", "planner", "web_designer", "copywriter", "editor"] as const;
 export type Specialist = (typeof SPECIALISTS)[number];
 export type Party = "owner" | "ceo" | "team_leader" | Specialist | "system";
 

@@ -147,6 +147,21 @@ Pan, zoom and rotate with the mouse or by touch, and click anyone to see what th
 
 Character model: "RobotExpressive" by Tomás Laulhé, CC0 (public domain). Furniture and rooms are generated in code. See `public/office/CREDITS.txt`.
 
+## Finding businesses automatically (Searcher)
+
+On the **Leads** page, fill in *what* and *where* (e.g. "hair salons", "Koblenz") and click **Ask the CEO**. You can also just tell the CEO in the chat.
+
+The CEO passes it to the Team Leader, who has the **Searcher** run Google Maps searches. The Searcher keeps only businesses that have **no website, or only a Facebook/Instagram/directory page**. It skips closed businesses and ones you already have.
+
+The results appear on the **Leads** page. Tick the ones worth a proposal and click **Start projects**; only then does the full package start. **Dismiss** removes the rest.
+
+How it works: the searches run through the **Google Maps Scraper Kit v2.3.2** (MIT licence, github.com/Mahanaicoach/google-maps-scraper-kit). It runs as its own `scraper` container, built unchanged from that release. It isn't reachable from your network, and it doesn't collect emails or social media profiles.
+
+**Please note:**
+- **Scraping Google Maps is against Google's terms of service.** If you search a lot, Google may temporarily slow down or block your internet connection, and normal Google searches may then show captchas. That's why the agency allows at most **6 searches per day and 60 results per search** (change with `SCRAPER_MAX_SEARCHES_PER_DAY` and `SCRAPER_MAX_RESULTS_PER_SEARCH` in `.env`).
+- Business phone numbers and addresses can be personal data (e.g. for sole traders). Use them only to prepare proposals, and dismiss leads you don't need.
+- The first `docker compose up -d --build` after this update also builds the scraper, which takes a few extra minutes.
+
 ## Security, backups and maintenance
 
 ### Two-factor login (recommended)
